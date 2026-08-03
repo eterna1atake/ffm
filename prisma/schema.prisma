@@ -1,0 +1,982 @@
+// ffm — FEFO Fulfillment WMS
+// Canonical inventory model: Lot (identity + shelf life + QC state) x LotStockLine (per-zone balance).
+// Reverse-engineered from ../mini-wms/rm-wms with the dual StockUnit/ZoneLotInventory model collapsed.
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// ── Master data ────────────────────────────────────────────────────────────────
+
+enum PackageType {
+  SACK
+  CARTON
+}
+
+enum ZoneCode {
+  A
+  B
+  C
+  D
+  E
+  F
+}
+
+enum QrCodeStatus {
+  ACTIVE
+  REVOKED
+}
+
+model Material {
+  id               String      @id
+  sku              String      @unique
+  name             String
+  packageType      PackageType @default(SACK)
+  displayUnit      String      @default("Sacks")
+  weightPerPackage Decimal     @default(25) @db.Decimal(12, 3)
+  openedLifeDays   Int?
+  isActive         Boolean     @default(true)
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  containers            Container[]
+  lots                  Lot[]
+  inboundReceipts       InboundReceipt[]
+  inboundReceiptLines   InboundReceiptLine[]
+  inventoryTransactions InventoryTransaction[]
+  inspectionTemplates   InspectionTemplate[]
+  qualityOrders         QualityOrder[]
+  pickOrders            PickOrder[]
+  stockTransfers        StockTransfer[]
+  returnPreparations    ReturnPreparation[]
+  bomLines              BatchBomLine[]
+  materialIssues        MaterialIssue[]
+
+  @@index([isActive, sku])
+}
+
+/// One container is dedicated to exactly one material (mirrors the physical warehouse).
+model Container {
+  id         String   @id
+  code       String   @unique
+  materialId String
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  material              Material               @relation(fields: [materialId], references: [id])
+  zones                 Zone[]
+  inventoryTransactions InventoryTransaction[]
+
+  @@index([materialId, isActive])
+}
+
+model Zone {
+  id            String   @id
+  containerId   String
+  number        Int
+  code          ZoneCode
+  displayName   String   @default("")
+  qrZoneCode    String
+  capacityUnits Int      @default(30)
+  isActive      Boolean  @default(true)
+  isBlocked     Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  container                        Container              @relation(fields: [containerId], references: [id])
+  locationQrCodes                  LocationQrCode[]
+  stockLines                       LotStockLine[]
+  zoneReservations                 ZoneReservation[]
+  receivingSessions                ReceivingSession[]
+  inboundReceipts                  InboundReceipt[]
+  sourceInventoryTransactions      InventoryTransaction[] @relation("SourceZoneTransactions")
+  destinationInventoryTransactions InventoryTransaction[] @relation("DestinationZoneTransactions")
+  sourceTransfers                  StockTransfer[]        @relation("TransferSourceZone")
+  destinationTransfers             StockTransfer[]        @relation("TransferDestinationZone")
+  transferReservations             TransferReservation[]
+  pickAllocations                  PickAllocation[]
+  countTasks                       CountTask[]
+
+  @@unique([containerId, number])
+  @@unique([containerId, code])
+  @@index([containerId, isActive, isBlocked])
+}
+
+/// Printed label registry. A payload is only scannable while ACTIVE.
+model LocationQrCode {
+  id            String       @id @default(cuid())
+  zoneId        String
+  payload       String       @unique
+  schemaVersion String       @default("V1")
+  qrType        String       @default("LOCATION")
+  labelVersion  String       @default("V3")
+  status        QrCodeStatus @default(ACTIVE)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  zone Zone @relation(fields: [zoneId], references: [id])
+
+  @@index([zoneId, status])
+}
+
+// ── Inventory ─────────────────────────────────────────────────────────────────
+
+/// Inventory disposition of a lot. Only READY_PICK is FEFO eligible.
+enum LotStatus {
+  PENDING_QC
+  QC_IN_PROGRESS
+  RETEST_REQUIRED
+  READY_PICK
+  QC_REJECTED
+  RETURN_PENDING
+  RETURN_READY
+  RETURNED
+  REMOVAL_PENDING
+  REMOVED
+  DISPOSAL_PENDING
+  DISPOSED
+  QUARANTINE
+  BLOCKED
+  EXPIRED
+  CONSUMED
+}
+
+enum LotQcStatus {
+  PENDING
+  IN_INSPECTION
+  PASSED
+  PARTIALLY_PASSED
+  REJECTED
+  RETEST_REQUIRED
+}
+
+/// Lot identity: material + supplier lot number. Shelf life and QC verdict live here.
+model Lot {
+  id                String      @id @default(cuid())
+  materialId        String
+  lotNumber         String
+  supplierId        String?
+  supplierName      String?
+  expiryAt          DateTime
+  openedAt          DateTime?
+  openedExpiryAt    DateTime?
+  receivedAt        DateTime
+  status            LotStatus   @default(PENDING_QC)
+  qcStatus          LotQcStatus @default(PENDING)
+  qcCompletedAt     DateTime?
+  version           Int         @default(0)
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  material              Material               @relation(fields: [materialId], references: [id])
+  stockLines            LotStockLine[]
+  inboundReceiptLines   InboundReceiptLine[]
+  inventoryTransactions InventoryTransaction[]
+  qualityOrders         QualityOrder[]
+  pickAllocations       PickAllocation[]
+  stockTransfers        StockTransfer[]
+  returnPreparations    ReturnPreparation[]
+  countLines            CountLine[]
+
+  @@unique([materialId, lotNumber])
+  @@index([materialId, status, expiryAt])
+  @@index([status, expiryAt])
+}
+
+/// Per-zone balance of a lot. `version` guards concurrent reserve/issue (optimistic lock).
+model LotStockLine {
+  id            String   @id @default(cuid())
+  lotId         String
+  zoneId        String
+  quantityUnits Int
+  reservedUnits Int      @default(0)
+  version       Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  lot             Lot              @relation(fields: [lotId], references: [id])
+  zone            Zone             @relation(fields: [zoneId], references: [id])
+  pickAllocations PickAllocation[]
+
+  @@unique([zoneId, lotId])
+  @@index([lotId])
+}
+
+enum InventoryTransactionType {
+  RECEIPT
+  ISSUE
+  TRANSFER
+  ADJUSTMENT
+  QC_RELEASE
+  QC_REJECT
+  REMOVAL
+  RETURN_TO_SUPPLIER
+}
+
+/// Append-only inventory ledger. Every balance change writes exactly one row.
+model InventoryTransaction {
+  id                String                   @id @default(cuid())
+  transactionNumber String                   @unique
+  transactionType   InventoryTransactionType
+  materialId        String
+  lotId             String
+  containerId       String
+  sourceZoneId      String?
+  destinationZoneId String?
+  quantityUnits     Int
+  quantityBefore    Int
+  quantityAfter     Int
+  referenceType     String
+  referenceId       String
+  reason            String?                  @db.Text
+  performedBy       String
+  performedAt       DateTime                 @default(now())
+  idempotencyKey    String                   @unique
+
+  material        Material  @relation(fields: [materialId], references: [id])
+  lot             Lot       @relation(fields: [lotId], references: [id])
+  container       Container @relation(fields: [containerId], references: [id])
+  sourceZone      Zone?     @relation("SourceZoneTransactions", fields: [sourceZoneId], references: [id])
+  destinationZone Zone?     @relation("DestinationZoneTransactions", fields: [destinationZoneId], references: [id])
+
+  @@index([materialId, performedAt])
+  @@index([lotId, performedAt])
+  @@index([referenceType, referenceId])
+}
+
+// ── Inbound / Receiving ───────────────────────────────────────────────────────
+
+enum ReceivingStep {
+  ENTER_DETAILS
+  REVIEW
+}
+
+enum ReceivingSessionStatus {
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum ReceiptStatus {
+  COMPLETED
+  CANCELLED
+}
+
+enum ZoneReservationStatus {
+  ACTIVE
+  RELEASED
+  EXPIRED
+}
+
+/// A draft receiving session. `activeKey` = userId while ACTIVE, NULL afterwards,
+/// so the unique index enforces "one open receiving session per user" in the DB.
+model ReceivingSession {
+  id                   String                 @id @default(cuid())
+  userId               String
+  materialId           String
+  containerId          String
+  zoneId               String
+  step                 ReceivingStep          @default(ENTER_DETAILS)
+  status               ReceivingSessionStatus @default(ACTIVE)
+  activeKey            String?                @unique
+  supplierName         String?
+  supplierLotNumber    String?
+  expiryAt             DateTime?
+  quantityUnits        Int?
+  unit                 String
+  note                 String?                @db.Text
+  locationSnapshot     Json
+  reservationExpiresAt DateTime
+  version              Int                    @default(0)
+  startedAt            DateTime               @default(now())
+  endedAt              DateTime?
+  outcomeReceiptId     String?                @unique
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+
+  zone           Zone              @relation(fields: [zoneId], references: [id])
+  outcomeReceipt InboundReceipt?   @relation(fields: [outcomeReceiptId], references: [id])
+  reservations   ZoneReservation[]
+
+  @@index([userId, status])
+  @@index([zoneId, status])
+}
+
+model InboundReceipt {
+  id                  String        @id @default(cuid())
+  receiptNumber       String        @unique
+  status              ReceiptStatus
+  materialId          String
+  zoneId              String
+  supplierId          String?
+  supplierName        String?
+  supplierLotNumber   String?
+  deliveryNoteNumber  String?
+  purchaseOrderNumber String?
+  expiryAt            DateTime?
+  quantityUnits       Int?
+  unit                String
+  remark              String?       @db.Text
+  locationSnapshot    Json
+  receivedAt          DateTime      @default(now())
+  receivedBy          String
+  completedAt         DateTime?
+  idempotencyKey      String        @unique
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  material Material             @relation(fields: [materialId], references: [id])
+  zone     Zone                 @relation(fields: [zoneId], references: [id])
+  lines    InboundReceiptLine[]
+  session  ReceivingSession?
+
+  @@index([status, receivedAt])
+  @@index([materialId, receivedAt])
+}
+
+model InboundReceiptLine {
+  id                String   @id @default(cuid())
+  receiptId         String
+  materialId        String
+  lotId             String
+  supplierLotNumber String
+  expiryAt          DateTime
+  quantityUnits     Int
+  unit              String
+  createdAt         DateTime @default(now())
+
+  receipt  InboundReceipt @relation(fields: [receiptId], references: [id])
+  material Material       @relation(fields: [materialId], references: [id])
+  lot      Lot            @relation(fields: [lotId], references: [id])
+
+  @@index([receiptId])
+  @@index([lotId])
+}
+
+/// Soft capacity hold taken while a receiving session is open.
+model ZoneReservation {
+  id            String                @id @default(cuid())
+  zoneId        String
+  sessionId     String?
+  reservedUnits Int                   @default(0)
+  reservedBy    String
+  status        ZoneReservationStatus @default(ACTIVE)
+  expiresAt     DateTime
+  reservedAt    DateTime              @default(now())
+  releasedAt    DateTime?
+
+  zone    Zone              @relation(fields: [zoneId], references: [id])
+  session ReceivingSession? @relation(fields: [sessionId], references: [id])
+
+  @@index([zoneId, status, expiresAt])
+  @@index([sessionId, status])
+}
+
+model ScanEvent {
+  id               String   @id @default(cuid())
+  userId           String
+  context          String
+  qrValue          String   @db.Text
+  expectedLocation String?
+  scannedLocation  String?
+  scanResult       String
+  errorCode        String?
+  scannedAt        DateTime @default(now())
+
+  @@index([userId, scannedAt])
+}
+
+// ── Quality Control ───────────────────────────────────────────────────────────
+
+enum QualityOrderStatus {
+  WAITING_FOR_QC
+  IN_INSPECTION
+  PARTIALLY_PASSED
+  RETEST_REQUIRED
+  PASSED
+  FAILED
+  CANCELLED
+}
+
+enum QualityFinalResult {
+  PASS
+  FAIL
+  RETEST
+}
+
+enum InspectionResultType {
+  BOOLEAN
+  NUMERIC
+  TEXT
+  CHOICE
+  DOCUMENT
+}
+
+enum InspectionResultStatus {
+  PASS
+  FAIL
+  NOT_APPLICABLE
+}
+
+model InspectionTemplate {
+  id            String    @id @default(cuid())
+  code          String
+  name          String
+  materialId    String?
+  version       Int       @default(1)
+  isActive      Boolean   @default(true)
+  effectiveFrom DateTime  @default(now())
+  effectiveTo   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  material        Material?                  @relation(fields: [materialId], references: [id])
+  testDefinitions InspectionTestDefinition[]
+  qualityOrders   QualityOrder[]
+
+  @@unique([code, version])
+  @@index([materialId, isActive])
+}
+
+model InspectionTestDefinition {
+  id                   String               @id @default(cuid())
+  inspectionTemplateId String
+  code                 String
+  name                 String
+  description          String?              @db.Text
+  resultType           InspectionResultType
+  isRequired           Boolean              @default(false)
+  unit                 String?
+  minimumValue         Decimal?             @db.Decimal(12, 3)
+  maximumValue         Decimal?             @db.Decimal(12, 3)
+  allowedValuesJson    Json?
+  failureBlocksPass    Boolean              @default(true)
+  displayOrder         Int                  @default(0)
+
+  template InspectionTemplate  @relation(fields: [inspectionTemplateId], references: [id])
+  results  QualityTestResult[]
+
+  @@unique([inspectionTemplateId, code])
+  @@index([inspectionTemplateId, displayOrder])
+}
+
+model QualityOrder {
+  id                        String              @id @default(cuid())
+  qcNumber                  String              @unique
+  receiptId                 String?
+  receiptLineId             String?
+  receiptNumber             String?
+  purchaseOrderNumber       String?
+  supplierId                String
+  materialId                String
+  lotId                     String
+  inspectionTemplateId      String
+  inspectionTemplateVersion Int
+  status                    QualityOrderStatus  @default(WAITING_FOR_QC)
+  priority                  String              @default("NORMAL")
+  assignedTo                String?
+  confirmedLotNumber        String?
+  inspectedUnits            Int?
+  passedUnits               Int?
+  rejectedUnits             Int?
+  finalResult               QualityFinalResult?
+  failureCategory           String?
+  failureReason             String?             @db.Text
+  resultNote                String?             @db.Text
+  retestReason              String?             @db.Text
+  retestDueAt               DateTime?
+  startedAt                 DateTime?
+  completedAt               DateTime?
+  cancelledAt               DateTime?
+  cancelledBy               String?
+  cancelledReason           String?             @db.Text
+  inspectedBy               String?
+  createdBy                 String
+  updatedBy                 String?
+  version                   Int                 @default(0)
+  idempotencyKey            String              @unique
+  createdAt                 DateTime            @default(now())
+  updatedAt                 DateTime            @updatedAt
+
+  material           Material            @relation(fields: [materialId], references: [id])
+  lot                Lot                 @relation(fields: [lotId], references: [id])
+  inspectionTemplate InspectionTemplate  @relation(fields: [inspectionTemplateId], references: [id])
+  testResults        QualityTestResult[]
+  attachments        QualityAttachment[]
+  returnPreparation  ReturnPreparation?
+
+  @@index([status, createdAt])
+  @@index([materialId, status])
+  @@index([lotId, status])
+}
+
+model QualityTestResult {
+  id               String                 @id @default(cuid())
+  qualityOrderId   String
+  testDefinitionId String
+  resultStatus     InspectionResultStatus
+  booleanValue     Boolean?
+  numericValue     Decimal?               @db.Decimal(12, 3)
+  textValue        String?                @db.Text
+  choiceValue      String?
+  note             String?                @db.Text
+  testedBy         String
+  testedAt         DateTime               @default(now())
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+
+  qualityOrder   QualityOrder             @relation(fields: [qualityOrderId], references: [id])
+  testDefinition InspectionTestDefinition @relation(fields: [testDefinitionId], references: [id])
+
+  @@unique([qualityOrderId, testDefinitionId])
+  @@index([testDefinitionId])
+}
+
+model QualityAttachment {
+  id             String   @id @default(cuid())
+  qualityOrderId String
+  testResultId   String?
+  fileName       String
+  fileType       String
+  fileSize       Int
+  storageKey     String
+  uploadedBy     String
+  uploadedAt     DateTime @default(now())
+
+  qualityOrder QualityOrder @relation(fields: [qualityOrderId], references: [id])
+
+  @@index([qualityOrderId, uploadedAt])
+}
+
+enum ReturnPreparationStatus {
+  RETURN_PENDING
+  RETURN_READY
+  RETURNED
+}
+
+model ReturnPreparation {
+  id                String                  @id @default(cuid())
+  returnNumber      String                  @unique
+  qualityOrderId    String                  @unique
+  supplierId        String
+  materialId        String
+  lotId             String
+  quantityUnits     Int
+  unit              String
+  status            ReturnPreparationStatus @default(RETURN_PENDING)
+  failureCategory   String
+  failureReason     String                  @db.Text
+  returnZoneId      String?
+  packageCount      Int?
+  packagingNote     String?                 @db.Text
+  returnNote        String?                 @db.Text
+  supplierReference String?
+  pickupDate        DateTime?
+  preparedBy        String?
+  preparedAt        DateTime?
+  returnedBy        String?
+  returnedAt        DateTime?
+  idempotencyKey    String                  @unique
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+
+  qualityOrder QualityOrder @relation(fields: [qualityOrderId], references: [id])
+  material     Material     @relation(fields: [materialId], references: [id])
+  lot          Lot          @relation(fields: [lotId], references: [id])
+
+  @@index([status, createdAt])
+  @@index([supplierId, status])
+}
+
+// ── Picking (FEFO) ────────────────────────────────────────────────────────────
+
+enum PickOrderStatus {
+  DRAFT
+  PLANNED
+  RESERVED
+  IN_PROGRESS
+  COMPLETED
+  PARTIALLY_PICKED
+  CANCELLED
+  EXCEPTION
+}
+
+enum PickAllocationStatus {
+  PLANNED
+  RESERVED
+  IN_PROGRESS
+  PICKED
+  SHORT_PICKED
+  CANCELLED
+}
+
+model PickOrder {
+  id                String          @id @default(cuid())
+  pickNumber        String          @unique
+  materialId        String
+  /// Set when the pick was raised by a production batch's BOM explosion.
+  materialIssueId   String?         @unique
+  destination       String          @default("Production Area")
+  requestedUnits    Int
+  allocatedUnits    Int             @default(0)
+  pickedUnits       Int             @default(0)
+  shortageUnits     Int             @default(0)
+  status            PickOrderStatus @default(DRAFT)
+  requestedBy       String
+  note              String?         @db.Text
+  startedAt         DateTime?
+  completedAt       DateTime?
+  cancelledAt       DateTime?
+  cancelledReason   String?         @db.Text
+  version           Int             @default(0)
+  idempotencyKey    String          @unique
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  material      Material         @relation(fields: [materialId], references: [id])
+  allocations   PickAllocation[]
+  materialIssue MaterialIssue?   @relation(fields: [materialIssueId], references: [id])
+
+  @@index([status, createdAt])
+  @@index([materialId, createdAt])
+  @@index([requestedBy, status])
+}
+
+model PickAllocation {
+  id               String               @id @default(cuid())
+  pickOrderId      String
+  stockLineId      String
+  lotId            String
+  zoneId           String
+  sequence         Int
+  plannedUnits     Int
+  pickedUnits      Int                  @default(0)
+  status           PickAllocationStatus @default(PLANNED)
+  locationVerified Boolean              @default(false)
+  lotVerified      Boolean              @default(false)
+  effectiveExpiry  DateTime
+  shortPickReason  String?              @db.Text
+  confirmedAt      DateTime?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  pickOrder PickOrder    @relation(fields: [pickOrderId], references: [id])
+  stockLine LotStockLine @relation(fields: [stockLineId], references: [id])
+  lot       Lot          @relation(fields: [lotId], references: [id])
+  zone      Zone         @relation(fields: [zoneId], references: [id])
+
+  @@unique([pickOrderId, sequence])
+  @@index([stockLineId])
+  @@index([pickOrderId, status])
+}
+
+// ── Stock Transfer ────────────────────────────────────────────────────────────
+
+enum StockTransferStatus {
+  DRAFT
+  SOURCE_VERIFIED
+  DESTINATION_VERIFIED
+  RESERVED
+  READY_TO_CONFIRM
+  COMPLETED
+  CANCELLED
+  RESERVATION_EXPIRED
+  EXCEPTION
+}
+
+enum TransferReservationType {
+  SOURCE_QUANTITY
+  DESTINATION_CAPACITY
+}
+
+enum TransferReservationStatus {
+  ACTIVE
+  CONSUMED
+  RELEASED
+  EXPIRED
+}
+
+/// Source/destination stay nullable until the operator has physically scanned them.
+model StockTransfer {
+  id                   String              @id @default(cuid())
+  transferNumber       String              @unique
+  materialId           String
+  lotId                String?
+  sourceStockLineId    String?
+  sourceZoneId         String?
+  destinationZoneId    String?
+  quantityUnits        Int
+  unit                 String
+  reasonCode           String?
+  note                 String?             @db.Text
+  status               StockTransferStatus @default(DRAFT)
+  lotVerified          Boolean             @default(false)
+  reservationExpiresAt DateTime?
+  createdBy            String
+  updatedBy            String?
+  confirmedBy          String?
+  confirmedAt          DateTime?
+  cancelledReason      String?             @db.Text
+  version              Int                 @default(0)
+  idempotencyKey       String              @unique
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+
+  material        Material              @relation(fields: [materialId], references: [id])
+  lot             Lot?                  @relation(fields: [lotId], references: [id])
+  sourceZone      Zone?                 @relation("TransferSourceZone", fields: [sourceZoneId], references: [id])
+  destinationZone Zone?                 @relation("TransferDestinationZone", fields: [destinationZoneId], references: [id])
+  reservations    TransferReservation[]
+
+  @@index([status, createdAt])
+  @@index([materialId, createdAt])
+  @@index([reservationExpiresAt, status])
+}
+
+model TransferReservation {
+  id            String                    @id @default(cuid())
+  transferId    String
+  type          TransferReservationType
+  zoneId        String
+  stockLineId   String?
+  quantityUnits Int
+  status        TransferReservationStatus @default(ACTIVE)
+  expiresAt     DateTime
+  createdAt     DateTime                  @default(now())
+  updatedAt     DateTime                  @updatedAt
+
+  transfer StockTransfer @relation(fields: [transferId], references: [id])
+  zone     Zone          @relation(fields: [zoneId], references: [id])
+
+  @@unique([transferId, type])
+  @@index([zoneId, type, status, expiresAt])
+  @@index([stockLineId, type, status])
+}
+
+// ── Production (batch traceability) ───────────────────────────────────────────
+
+enum ProductionBatchStatus {
+  PLANNED
+  MATERIALS_REQUESTED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum MaterialIssueStatus {
+  PENDING
+  PICKING
+  ISSUED
+  PARTIALLY_ISSUED
+  CANCELLED
+}
+
+model ProductionBatch {
+  id             String                @id @default(cuid())
+  batchNumber    String                @unique
+  productSku     String
+  productName    String
+  plannedUnits   Int
+  status         ProductionBatchStatus  @default(PLANNED)
+  scheduledAt    DateTime
+  startedAt      DateTime?
+  completedAt    DateTime?
+  cancelledAt    DateTime?
+  note           String?               @db.Text
+  createdBy      String
+  version        Int                   @default(0)
+  idempotencyKey String                @unique
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  bomLines       BatchBomLine[]
+  materialIssues MaterialIssue[]
+
+  @@index([status, scheduledAt])
+  @@index([productSku, scheduledAt])
+}
+
+/// Exploded bill of materials for one batch: how many units of each raw material.
+model BatchBomLine {
+  id            String   @id @default(cuid())
+  batchId       String
+  materialId    String
+  unitsPerBatch Decimal  @db.Decimal(12, 4)
+  requiredUnits Int
+  createdAt     DateTime @default(now())
+
+  batch         ProductionBatch @relation(fields: [batchId], references: [id])
+  material      Material        @relation(fields: [materialId], references: [id])
+  materialIssue MaterialIssue?
+
+  @@unique([batchId, materialId])
+}
+
+/// The traceability link: batch ← issue → pick order → allocations → lots.
+model MaterialIssue {
+  id            String              @id @default(cuid())
+  batchId       String
+  bomLineId     String              @unique
+  materialId    String
+  requiredUnits Int
+  issuedUnits   Int                 @default(0)
+  status        MaterialIssueStatus @default(PENDING)
+  issuedAt      DateTime?
+  issuedBy      String?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  batch     ProductionBatch @relation(fields: [batchId], references: [id])
+  bomLine   BatchBomLine    @relation(fields: [bomLineId], references: [id])
+  material  Material        @relation(fields: [materialId], references: [id])
+  pickOrder PickOrder?
+
+  @@index([batchId, status])
+  @@index([materialId, status])
+}
+
+// ── Cycle count ───────────────────────────────────────────────────────────────
+
+enum CountPlanStatus {
+  PLANNED
+  IN_PROGRESS
+  REVIEW
+  POSTED
+  CANCELLED
+}
+
+enum CountTaskStatus {
+  PLANNED
+  IN_PROGRESS
+  COUNTED
+  CANCELLED
+}
+
+model CountPlan {
+  id             String          @id @default(cuid())
+  planNumber     String          @unique
+  name           String
+  status         CountPlanStatus @default(PLANNED)
+  varianceThresholdUnits Int     @default(0)
+  scheduledAt    DateTime
+  postedAt       DateTime?
+  postedBy       String?
+  cancelledAt    DateTime?
+  createdBy      String
+  version        Int             @default(0)
+  idempotencyKey String          @unique
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  tasks CountTask[]
+
+  @@index([status, scheduledAt])
+}
+
+/// One zone to count. The zone is blocked for the duration.
+model CountTask {
+  id          String          @id @default(cuid())
+  planId      String
+  zoneId      String
+  status      CountTaskStatus @default(PLANNED)
+  countedBy   String?
+  countedAt   DateTime?
+  version     Int             @default(0)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  plan  CountPlan   @relation(fields: [planId], references: [id])
+  zone  Zone        @relation(fields: [zoneId], references: [id])
+  lines CountLine[]
+
+  @@unique([planId, zoneId])
+  @@index([status])
+}
+
+/// Counted vs system quantity for one lot in one zone.
+model CountLine {
+  id            String   @id @default(cuid())
+  taskId        String
+  lotId         String
+  stockLineId   String?
+  systemUnits   Int
+  countedUnits  Int?
+  varianceUnits Int      @default(0)
+  note          String?  @db.Text
+  approvedBy    String?
+  approvedAt    DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  task CountTask @relation(fields: [taskId], references: [id])
+  lot  Lot       @relation(fields: [lotId], references: [id])
+
+  @@unique([taskId, lotId])
+  @@index([lotId])
+}
+
+// ── Cross-cutting ─────────────────────────────────────────────────────────────
+
+enum Role {
+  RECEIVER
+  QC_INSPECTOR
+  WAREHOUSE_OPERATOR
+  SUPERVISOR
+  ADMIN
+}
+
+model User {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  displayName  String
+  role         Role     @default(WAREHOUSE_OPERATOR)
+  passwordHash String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([role, isActive])
+}
+
+enum IdempotencyStatus {
+  IN_FLIGHT
+  COMPLETED
+}
+
+/// Replay guard for create-style mutations. `requestHash` detects same key + different payload.
+model IdempotencyRecord {
+  id           String            @id @default(cuid())
+  scope        String
+  key          String
+  requestHash  String
+  status       IdempotencyStatus @default(IN_FLIGHT)
+  responseJson Json?
+  resourceId   String?
+  actorId      String?
+  createdAt    DateTime          @default(now())
+  completedAt  DateTime?
+  expiresAt    DateTime
+
+  @@unique([scope, key])
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  action    String
+  entity    String
+  entityId  String
+  details   Json
+  actorId   String
+  actorRole String?
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId, createdAt])
+  @@index([actorId, createdAt])
+}
