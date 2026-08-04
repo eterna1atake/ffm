@@ -1,6 +1,5 @@
 import type { IAuditLogger } from "./IAuditLogger";
 import type { IIdempotencyStore } from "./IIdempotencyStore";
-import type { ICountRepository } from "../../counting/ports/ICountRepository";
 import type { IInboundRepository } from "../../inbound/ports/IInboundRepository";
 import type { IInventoryLedger } from "../../inventory/ports/IInventoryLedger";
 import type { ILocationDirectory } from "../../inventory/ports/ILocationDirectory";
@@ -9,7 +8,6 @@ import type { IScanJournal } from "../../inventory/ports/IScanJournal";
 import type { IStockReader } from "../../inventory/ports/IStockReader";
 import type { IStockWriter } from "../../inventory/ports/IStockWriter";
 import type { IPickRepository } from "../../picking/ports/IPickRepository";
-import type { IProductionRepository } from "../../production/ports/IProductionRepository";
 import type { IQualityRepository } from "../../quality/ports/IQualityRepository";
 import type { ITransferRepository } from "../../transfer/ports/ITransferRepository";
 
@@ -27,8 +25,6 @@ export type UnitOfWork = {
   readonly quality: IQualityRepository;
   readonly picking: IPickRepository;
   readonly transfers: ITransferRepository;
-  readonly production: IProductionRepository;
-  readonly counting: ICountRepository;
   readonly idempotency: IIdempotencyStore;
   readonly audit: IAuditLogger;
   /** Writes outside the transaction — failed scans must survive a rollback. */

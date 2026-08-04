@@ -37,8 +37,8 @@ async function run() {
     checks.push({ name: "location QR labels", ok: labels === expectedZones, detail: `${labels}/${expectedZones} active` });
 
     const negative = await prisma.$queryRaw<{ count: bigint }[]>`
-      SELECT COUNT(*) AS count FROM LotStockLine
-      WHERE quantityUnits < 0 OR reservedUnits < 0 OR reservedUnits > quantityUnits
+      SELECT COUNT(*) AS "count" FROM "LotStockLine"
+      WHERE "quantityUnits" < 0 OR "reservedUnits" < 0 OR "reservedUnits" > "quantityUnits"
     `;
     const negativeCount = Number(negative[0]?.count ?? 0);
     checks.push({
@@ -55,12 +55,12 @@ async function run() {
     });
 
     const overCapacity = await prisma.$queryRaw<{ count: bigint }[]>`
-      SELECT COUNT(*) AS count FROM (
-        SELECT line.zoneId, SUM(line.quantityUnits) AS storedUnits, zone.capacityUnits
-        FROM LotStockLine line
-        INNER JOIN Zone zone ON zone.id = line.zoneId
-        GROUP BY line.zoneId, zone.capacityUnits
-        HAVING storedUnits > zone.capacityUnits
+      SELECT COUNT(*) AS "count" FROM (
+        SELECT line."zoneId", SUM(line."quantityUnits") AS "storedUnits", zone."capacityUnits"
+        FROM "LotStockLine" line
+        INNER JOIN "Zone" zone ON zone."id" = line."zoneId"
+        GROUP BY line."zoneId", zone."capacityUnits"
+        HAVING SUM(line."quantityUnits") > zone."capacityUnits"
       ) breached
     `;
     const breachedCount = Number(overCapacity[0]?.count ?? 0);

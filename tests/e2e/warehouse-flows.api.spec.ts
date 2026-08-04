@@ -301,153 +301,6 @@ test.describe("critical warehouse flows", () => {
     expect(moved.find((item) => item.qrZoneCode === `Z${destinationZone}`)?.onHandUnits).toBe(3);
   });
 
-  test("production batch explodes its BOM and gains lot traceability", async ({ request }) => {
-    const lot = uniqueLot("E2E-BATCH");
-    const received = await receiveLot(request, {
-      sku: "COCOA-POWDER",
-      container: "CNT-01",
-      lotNumber: lot,
-      units: 10,
-      expiryAt: futureExpiry(),
-    });
-    await passQc(request, received.qualityOrder.id);
-
-    const batch = await post<{ batch: { id: string; bom: { requiredUnits: number }[] } }>(
-      request,
-      "/api/production/batches",
-      {
-        role: "supervisor",
-        body: {
-          productSku: `E2E-IC-${Date.now()}`,
-          productName: "E2E Ice Cream",
-          plannedUnits: 20,
-          scheduledAt: futureExpiry(1),
-          bom: [{ materialId: "cocoa", unitsPerProducedUnit: 0.25 }],
-        },
-        idempotencyKey: key("e2e-batch"),
-      },
-    );
-    // 0.25 × 20 = 5 units, exactly.
-    expect(batch.batch.bom[0].requiredUnits).toBe(5);
-
-    const issued = await post<{ createdPicks: { pickOrderId: string }[] }>(
-      request,
-      `/api/production/batches/${batch.batch.id}/issue-materials`,
-      { role: "supervisor", body: {} },
-    );
-    expect(issued.createdPicks).toHaveLength(1);
-
-    const completed = await executePick(request, issued.createdPicks[0].pickOrderId);
-    expect(completed.status).toBe("COMPLETED");
-
-    const trace = await get<{
-      materials: { issuedUnits: number; requiredUnits: number; lots: { lotNumber: string; pickedUnits: number }[] }[];
-    }>(request, `/api/production/batches/${batch.batch.id}/traceability`, "supervisor");
-
-    // FEFO decides which lots the batch consumed — possibly older stock than the lot
-    // this test just received. What must hold is that the issued quantity is fully
-    // accounted for, lot by lot.
-    expect(trace.materials[0].issuedUnits).toBe(5);
-    expect(trace.materials[0].lots.length).toBeGreaterThan(0);
-    expect(trace.materials[0].lots.reduce((sum, item) => sum + item.pickedUnits, 0)).toBe(5);
-
-    const done = await post<{ status: string }>(request, `/api/production/batches/${batch.batch.id}/complete`, {
-      role: "supervisor",
-      body: {},
-    });
-    expect(done.status).toBe("COMPLETED");
-  });
-
-  test("cycle count blocks the zone, needs approval and posts an adjustment", async ({ request }) => {
-    const lot = uniqueLot("E2E-COUNT");
-    const zone = await freeZone(request, { sku: "REFINED-SUGAR", container: "CNT-04", units: 6 });
-    const received = await receiveLot(request, {
-      sku: "REFINED-SUGAR",
-      container: "CNT-04",
-      zone,
-      lotNumber: lot,
-      units: 6,
-      expiryAt: futureExpiry(),
-    });
-    await passQc(request, received.qualityOrder.id);
-
-    const zoneId = `zone-cnt-04-${zone.toLowerCase()}`;
-    const plan = await post<{ plan: { id: string } }>(request, "/api/cycle-count/plans", {
-      role: "supervisor",
-      body: {
-        name: "E2E count",
-        zoneIds: [zoneId],
-        scheduledAt: futureExpiry(1),
-        varianceThresholdUnits: 1,
-      },
-      idempotencyKey: key("e2e-count"),
-    });
-    const planId = plan.plan.id;
-
-    // Blocking the zone must remove its stock from FEFO.
-    const blocked = await get<{ items: { lotNumber: string; fefoEligible: boolean; ineligibleReason: string | null }[] }>(
-      request,
-      "/api/stock?materialId=sugar",
-    );
-    const row = blocked.items.find((item) => item.lotNumber === lot);
-    expect(row?.fefoEligible).toBe(false);
-    expect(row?.ineligibleReason).toBe("ZONE_BLOCKED");
-
-    const started = await post<{ tasks: { id: string; lines: { lotId: string; lotNumber: string; systemUnits: number }[] }[] }>(
-      request,
-      `/api/cycle-count/plans/${planId}/start-zone`,
-      { body: { qrValue: qr("REFINED-SUGAR", "CNT-04", zone) } },
-    );
-    const task = started.tasks[0];
-    const counted = await post<{ status: string; pendingApprovals: { lineId: string }[] }>(
-      request,
-      `/api/cycle-count/plans/${planId}/tasks/${task.id}/count`,
-      {
-        body: {
-          counts: task.lines.map((line) => ({
-            lotId: line.lotId,
-            countedUnits: line.lotNumber === lot ? line.systemUnits - 3 : line.systemUnits,
-            note: line.lotNumber === lot ? "e2e shrink" : null,
-          })),
-        },
-      },
-    );
-    expect(counted.status).toBe("REVIEW");
-    expect(counted.pendingApprovals.length).toBeGreaterThan(0);
-
-    // Posting without the supervisor signature is refused.
-    const early = await attempt(request, "post", `/api/cycle-count/plans/${planId}/post`, {
-      role: "supervisor",
-      body: {},
-      idempotencyKey: key("e2e-post-early"),
-    });
-    expect(early.status).toBe(403);
-
-    for (const pending of counted.pendingApprovals) {
-      await post(request, `/api/cycle-count/plans/${planId}/tasks/${task.id}/lines/${pending.lineId}/approve`, {
-        role: "supervisor",
-        body: {},
-      });
-    }
-
-    const posted = await post<{ plan: { status: string }; adjustments: number }>(
-      request,
-      `/api/cycle-count/plans/${planId}/post`,
-      { role: "supervisor", body: {}, idempotencyKey: key("e2e-post") },
-    );
-    expect(posted.plan.status).toBe("POSTED");
-    expect(posted.adjustments).toBeGreaterThan(0);
-
-    const after = await get<{ items: { lotNumber: string; onHandUnits: number; fefoEligible: boolean }[] }>(
-      request,
-      "/api/stock?materialId=sugar",
-    );
-    const adjusted = after.items.find((item) => item.lotNumber === lot);
-    expect(adjusted?.onHandUnits).toBe(3);
-    // Posting also unblocks the zone.
-    expect(adjusted?.fefoEligible).toBe(true);
-  });
-
   test("roles are enforced", async ({ request }) => {
     const asInspector = await attempt(request, "post", "/api/inbound/receipts", {
       role: "inspector",
@@ -455,18 +308,12 @@ test.describe("critical warehouse flows", () => {
     });
     expect(asInspector.status).toBe(403);
 
-    const asOperator = await attempt(request, "post", "/api/production/batches", {
-      role: "operator",
-      body: {
-        productSku: "X",
-        productName: "X",
-        plannedUnits: 1,
-        scheduledAt: futureExpiry(1),
-        bom: [{ materialId: "cocoa", unitsPerProducedUnit: 1 }],
-      },
+    const asReceiver = await attempt(request, "post", "/api/picks", {
+      role: "receiver",
+      body: { materialId: "cocoa", requestedUnits: 1 },
       idempotencyKey: key("e2e-role"),
     });
-    expect(asOperator.status).toBe(403);
+    expect(asReceiver.status).toBe(403);
   });
 
   test("an unregistered QR label is rejected", async ({ request }) => {

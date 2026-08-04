@@ -90,7 +90,7 @@ export class PrismaTransferRepository implements ITransferRepository {
 
   async findById(id: string, options?: { lock?: boolean }) {
     if (options?.lock) {
-      await this.tx.$queryRaw`SELECT id FROM StockTransfer WHERE id = ${id} FOR UPDATE`;
+      await this.tx.$queryRaw`SELECT "id" FROM "StockTransfer" WHERE "id" = ${id} FOR UPDATE`;
     }
     const row = await this.tx.stockTransfer.findUnique({ where: { id }, include });
     return row ? StockTransfer.rehydrate(toProps(row)) : null;

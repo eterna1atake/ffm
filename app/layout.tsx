@@ -7,8 +7,8 @@ const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "ffm — FEFO Warehouse",
-  description: "FEFO raw-material warehouse management: receiving, QC, picking, transfer, production.",
+  title: "Yakhmosi33 — FEFO Warehouse",
+  description: "FEFO raw-material warehouse management: receiving, QC, picking, transfer.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

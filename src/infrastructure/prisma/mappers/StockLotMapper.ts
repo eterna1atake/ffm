@@ -3,7 +3,9 @@ import { StockLot, type LotQcStatus, type LotStatus } from "../../../domain/inve
 /**
  * Shape returned by the FEFO candidate query. Raw SQL is used there so the
  * transfer hold can be folded into `reservedUnits` and the rows can be locked
- * (`FOR UPDATE`) in one round trip — MySQL numeric columns arrive as strings.
+ * (`FOR UPDATE`) in one round trip. Numeric columns arrive loosely typed: the
+ * driver hands back strings or a BigInt for the `SUM(...)` hold, so every
+ * numeric field is normalised through `int()`.
  */
 export type StockLotRow = {
   stockLineId: string;
@@ -20,7 +22,7 @@ export type StockLotRow = {
   qrZoneCode: string;
   quantityUnits: number | string;
   reservedUnits: number | string;
-  transferHoldUnits: number | string | null;
+  transferHoldUnits: number | string | bigint | null;
   expiryAt: Date;
   openedExpiryAt: Date | null;
   receivedAt: Date;
@@ -30,7 +32,7 @@ export type StockLotRow = {
   version: number | string;
 };
 
-const int = (value: number | string | null | undefined) => Math.trunc(Number(value ?? 0));
+const int = (value: number | string | bigint | null | undefined) => Math.trunc(Number(value ?? 0));
 
 export function toStockLot(row: StockLotRow) {
   return StockLot.from({

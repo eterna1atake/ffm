@@ -110,7 +110,7 @@ export class PickOrder {
       materialSku: input.materialSku,
       materialName: input.materialName,
       displayUnit: input.displayUnit,
-      destination: input.destination ?? "Production Area",
+      destination: input.destination ?? "Staging Area",
       requestedUnits: Units.positive(input.requestedUnits, "requestedUnits").value,
       allocatedUnits: 0,
       pickedUnits: 0,

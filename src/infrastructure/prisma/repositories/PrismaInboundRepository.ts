@@ -55,7 +55,7 @@ export class PrismaInboundRepository implements IInboundRepository {
 
   async findSessionById(id: string, options?: { lock?: boolean }) {
     if (options?.lock) {
-      await this.tx.$queryRaw`SELECT id FROM ReceivingSession WHERE id = ${id} FOR UPDATE`;
+      await this.tx.$queryRaw`SELECT "id" FROM "ReceivingSession" WHERE "id" = ${id} FOR UPDATE`;
     }
     const row = await this.tx.receivingSession.findUnique({ where: { id } });
     return row ? toReceivingSession(row) : null;

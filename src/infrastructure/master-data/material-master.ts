@@ -67,7 +67,7 @@ export const MATERIAL_MASTER: MaterialMasterItem[] = [
     displayUnit: "Sacks",
     weightPerPackage: 25,
     containerCode: "CNT-05",
-    zoneCapacityUnits: 20,
+    zoneCapacityUnits: 30,
   },
 ];
 

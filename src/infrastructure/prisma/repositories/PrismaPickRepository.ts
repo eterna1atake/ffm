@@ -94,7 +94,7 @@ export class PrismaPickRepository implements IPickRepository {
 
   async findById(id: string, options?: { lock?: boolean }) {
     if (options?.lock) {
-      await this.tx.$queryRaw`SELECT id FROM PickOrder WHERE id = ${id} FOR UPDATE`;
+      await this.tx.$queryRaw`SELECT "id" FROM "PickOrder" WHERE "id" = ${id} FOR UPDATE`;
     }
     const row = await this.tx.pickOrder.findUnique({ where: { id }, include: orderInclude });
     return row ? PickOrder.rehydrate(toProps(row)) : null;

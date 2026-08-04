@@ -3,7 +3,6 @@ import { FefoEligibility } from "../../../domain/inventory/services/FefoEligibil
 import { DomainError } from "../../../domain/shared/errors/DomainError";
 import { LocationQr } from "../../../domain/shared/value-objects/LocationQr";
 import { requireRole } from "../../../domain/shared/value-objects/Actor";
-import { confirmBatchMaterialIssue } from "../../production/use-cases/ManageProductionBatch";
 import type { UseCaseContext } from "../../shared/UseCaseContext";
 import { applyPlanToOrder, loadForWrite, releaseOpenReservations, reload } from "./PlanPickOrder";
 
@@ -238,10 +237,6 @@ export async function confirmPickAllocation(
   }
 
   await ctx.uow.picking.save(order, expectedVersion);
-
-  // A pick raised by a production batch feeds its result straight back, which is
-  // what gives the batch its lot-level traceability. No-op for ad-hoc picks.
-  if (order.isClosed) await confirmBatchMaterialIssue(ctx, { pickOrderId: order.id });
 
   await ctx.uow.audit.record({
     action: "PICK_ALLOCATION_CONFIRMED",

@@ -1,149 +1,166 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
 @AGENTS.md
 
-# FFM — Fulfillment Warehouse Management System
+# FFM — FEFO Fulfillment Warehouse Management System
 
-AI agent instructions สำหรับโปรเจกต์ **ffm** (Fulfillment / FEFO WMS)  
-Reverse-engineer จาก reference implementation ที่ `../mini-wms/rm-wms` แล้ว rebuild ด้วย **Clean Architecture + SOLID** ตั้งแต่ต้น
-
----
-
-## 1. โปรเจกต์นี้คืออะไร
-
-**ffm** คือระบบควบคุมคลังวัตถุดิบแบบ FEFO สำหรับโรงงาน (use case หลัก: ไอศกรีม) ครอบคลุม flow:
+ระบบควบคุมคลังวัตถุดิบแบบ FEFO สำหรับโรงงาน (use case หลัก: ไอศกรีม)
 
 ```
 Purchase Order → Receiving → Quality Control → Released Inventory
   → FEFO Picking → Production Batch → Finished Goods
 ```
 
-| โปรเจกต์ | บทบาท |
-|----------|--------|
-| **`ffm`** (repo นี้) | Greenfield rebuild — architecture ถูกต้องตั้งแต่แรก |
-| **`../mini-wms/rm-wms`** | Reference implementation — อ่าน behavior/domain rules จากที่นี่ |
-
-**อ่านก่อน implement ทุกครั้ง:**
-- `../mini-wms/rm-wms/FULFILLMENT_ARCHITECTURE.md` — master plan, phases, prompts
-- โค้ด reference ใน `../mini-wms/rm-wms/lib/` และ `app/api/`
+Rebuild จาก reference implementation ที่ `../mini-wms/rm-wms` (fat-lib monolith) ด้วย Clean Architecture + SOLID
+Reference ใช้อ่าน **behavior/domain rules/edge cases** เท่านั้น — `lib/*.ts`, `lib/*.test.ts`, `app/api/`
+**ไม่ copy:** in-memory state (`lib/store.ts`, `globalThis.__rmWmsPickingState`), fat lib structure
 
 ---
 
-## 2. Tech Stack (เป้าหมาย)
+## 1. คำสั่งที่ใช้บ่อย
 
-| Layer | Technology |
-|-------|------------|
-| Frontend | Next.js 16 App Router, React 19, Tailwind CSS 4 |
-| Backend | Route Handlers (`app/api/**/route.ts`) |
-| Database | **MySQL / MariaDB** via Prisma 6 |
-| Test | Vitest |
-| QR Scan | `@zxing/browser` + manual fallback |
+```bash
+# Dev
+npm run dev                      # Next.js dev server :3000
+npm run build
 
-**Next.js:** อ่าน guide ใน `node_modules/next/dist/docs/` ก่อนเขียนโค้ด — API อาจต่างจาก training data (ดู `AGENTS.md`)
+# Quality gate — รันทั้ง 4 หลังแก้โค้ด
+npm run lint
+npm run typecheck                # next typegen && tsc --noEmit
+npm test                         # vitest run (109 tests, no DB)
+npm run build
+
+# Test เฉพาะไฟล์ / เฉพาะ case
+npx vitest run tests/domain/fefo-allocator.test.ts
+npx vitest run -t "shortage"
+npm run test:watch
+
+# Database — Prisma Postgres (DATABASE_URL). docker-compose = MySQL เดิม สำหรับ migrate เท่านั้น
+npm run db:setup                 # generate + push + seed + verify
+npm run db:push                  # ⚠ schema sync แบบ db push — โปรเจกต์นี้ไม่มี migration files
+npm run db:seed                  # idempotent — ไม่แตะ inventory balance
+npm run db:verify                # ตรวจ invariant ข้อมูล seed
+
+# Migration MySQL เดิม → Postgres (ทำแล้ว, 1535 rows / 25 tables)
+docker compose up -d && npm run db:export-mysql   # snapshot JSON จาก LEGACY_MYSQL_URL
+npm run db:import-postgres                        # โหลดเข้า DATABASE_URL (--dry-run / --truncate)
+npm run db:compare                                # เทียบ row count MySQL ↔ Postgres
+
+# E2E (Playwright) — build ก่อนทุกครั้ง, ใช้ next start :3311
+npm run test:e2e
+npm run test:e2e:api             # HTTP contract only — ไม่ต้องมี browser
+npm run test:e2e:ui              # operator screens — ต้องมี Chromium
+E2E_PORT=3312 npm run test:e2e:api
+```
+
+Setup ละเอียด (docker, phpMyAdmin :8081, seed users, troubleshooting) → `README.md`
 
 ---
 
-## 3. Architecture Rules (บังคับ)
+## 2. Tech Stack
 
-### 3.1 Clean Architecture Layers
+Next.js 16 App Router · React 19 · Tailwind 4 · Prisma 6 + PostgreSQL (Prisma Postgres) · zod · Vitest · Playwright · `@zxing/browser`
+
+**Next.js 16 มี breaking changes จาก training data** — อ่าน `node_modules/next/dist/docs/` ก่อนเขียนโค้ด
+
+---
+
+## 3. Architecture
 
 ```
-Presentation   app/**, *Client.tsx, app/api/**/route.ts
-Application    src/application/{context}/use-cases/, ports/
-Domain         src/domain/{context}/entities, value-objects, services, errors
-Infrastructure src/infrastructure/prisma/repositories/, mappers/, di/
+Presentation     app/**/page.tsx, app/_components/, app/api/**/route.ts
+Application      src/application/{context}/{use-cases,ports}/, dto.ts
+Domain           src/domain/{context}/{entities,value-objects,services,errors}/
+Infrastructure   src/infrastructure/{prisma,auth,http,di,config,system,master-data}/
 ```
 
 **Dependency rule — ห้ามละเมิด:**
-- `domain/` — pure TypeScript, **ห้าม** import Prisma, Next.js, React
-- `application/` — orchestrate use cases, **ห้าม** import Prisma client โดยตรง
-- `infrastructure/` — implement ports ด้วย Prisma
-- `app/api/**` — thin handlers เท่านั้น: parse request → call use case → map response
+- `domain/` — pure TypeScript. ห้าม import Prisma, Next.js, React, zod
+- `application/` — รับ `UseCaseContext` เท่านั้น ห้าม import Prisma client
+- `infrastructure/` — implement port ด้วย Prisma
+- `app/api/**` — thin: zod parse → เรียก use case → return
 
-### 3.2 SOLID ในโปรเจกต์นี้
+**Bounded contexts:** `inbound` `quality` `inventory` `picking` `transfer` `production` `counting`
 
-| Principle | กฎปฏิบัติ |
-|-----------|-----------|
-| **S** | 1 class/function = 1 responsibility (เช่น `FefoAllocator` ไม่ persist DB) |
-| **O** | extend ด้วย interface (`IInventorySource`) ไม่แก้ core FEFO |
-| **L** | repository ทุกตัว return domain entity เดียวกัน |
-| **I** | แยก port เล็กๆ (`IStockReader`, `IStockWriter`) ไม่ทำ god interface |
-| **D** | use case inject port ผ่าน constructor/factory |
+### 3.1 UseCaseContext + UnitOfWork (แกนกลางของทั้งระบบ)
 
-### 3.3 Bounded Contexts
+Use case คือ **plain function** ไม่ใช่ class:
 
+```typescript
+export async function createPickOrder(ctx: UseCaseContext, input: CreatePickOrderInput) { ... }
 ```
-inbound/     Receiving, receipt session, zone capacity
-quality/     QC orders, inspection, returns, removals, expired stock
-inventory/   Container overview, lot, zone, FEFO eligibility
-picking/     Pick order, allocation, execution, reservation
-transfer/    Stock transfer between zones/containers
-production/  Batch, BOM, material issue (Phase 2+)
+
+`UseCaseContext` = `{ uow, actor, clock, ids, calendar, config }` (`src/application/shared/UseCaseContext.ts`)
+`uow` เปิด repository ทุกตัวผ่าน port: `locations` `materials` `stockReader` `stockWriter` `ledger` `inbound` `quality` `picking` `transfers` `production` `counting` `idempotency` `audit` `scanJournal`
+
+- `src/infrastructure/di/container.ts` — composition root **ที่เดียว**; route handler import `container` ห้าม import repository ตรง
+- `container.transaction(actor, work)` → `$transaction` ReadCommitted (maxWait 5s / timeout 15s), เลือก `Serializable` ได้ผ่าน options
+- `container.query(actor, work)` → ไม่เปิด transaction, ตอบ `Cache-Control: no-store`
+- `uow.scanJournal` bind กับ root client ตั้งใจ — scan ที่ fail ต้องรอด rollback
+- Repository สร้างใหม่ต่อ transaction (`PrismaUnitOfWorkRunner.build`) — ห้าม share ข้าม transaction
+
+### 3.2 Route handler pattern (ตามโค้ดจริง)
+
+`handleMutation` / `handleQuery` ใน `src/infrastructure/http/handler.ts` ห่อ auth + transaction + try/catch ไว้แล้ว — **ห้ามเขียน try/catch หรือเรียก `getActor` ใน route เอง**
+
+```typescript
+// app/api/picks/route.ts
+const schema = z.object({ materialId: z.string().min(1), requestedUnits: z.number().int().positive() });
+
+export async function GET(request: Request) {
+  return handleQuery(request, (ctx) => listPickOrders(ctx, { materialId: searchParam(request, "materialId") }));
+}
+
+export async function POST(request: Request) {
+  return handleMutation(
+    request,
+    async (ctx) => {
+      const idempotencyKey = requireIdempotencyKey(request);
+      return createPickOrder(ctx, { ...(await readJson(request, schema)), idempotencyKey });
+    },
+    { status: 201 },
+  );
+}
 ```
+
+Helper: `readJson(request, zodSchema)` · `requireIdempotencyKey(request)` · `searchParam(request, name)` — `src/infrastructure/http/request.ts`
+
+### 3.3 Errors
+
+- โยน `DomainError(code, message?, details?)` จาก domain/application เท่านั้น
+- `src/domain/shared/errors/error-codes.ts` — `ERROR_CATALOG` เป็น registry **เดียว** ของ code → HTTP status + default message. เพิ่ม error ใหม่ = เพิ่มที่นี่ ห้าม hardcode status ใน route
+- `src/infrastructure/http/error-mapper.ts` — จุดแปลง error → HTTP เดียว; map Prisma `P2002`/`P2025`/`P2034`; non-DomainError = 500 + log
+- Response shape: `{ error: { code, message, details } }`
 
 ---
 
-## 4. โครงสร้างโฟลเดอร์
+## 4. Domain Rules (มาจาก rm-wms — ห้ามเปลี่ยนโดยไม่มีเหตุผล)
 
-```
-ffm/
-├── app/                              # Presentation
-│   ├── api/{context}/**/route.ts
-│   ├── {module}/page.tsx
-│   └── components/
-├── src/
-│   ├── domain/
-│   │   └── {context}/
-│   │       ├── entities/
-│   │       ├── value-objects/
-│   │       ├── services/
-│   │       └── errors/
-│   ├── application/
-│   │   └── {context}/
-│   │       ├── use-cases/
-│   │       └── ports/
-│   └── infrastructure/
-│       ├── prisma/
-│       │   ├── client.ts
-│       │   ├── unit-of-work.ts
-│       │   ├── repositories/
-│       │   └── mappers/
-│       ├── auth/
-│       └── di/container.ts
-├── prisma/
-│   ├── schema.prisma
-│   ├── migrations/
-│   └── seed.ts
-├── tests/
-│   ├── domain/
-│   └── e2e/
-├── docker-compose.yml
-└── .env.example
-```
-
----
-
-## 5. Domain Rules (copy จาก rm-wms — ห้ามเปลี่ยนโดยไม่มีเหตุผล)
-
-### 5.1 FEFO Allocation
+### 4.1 FEFO
 
 ```
 effectiveExpiry = openedExpiryAt ?? expiryAt
 
-eligible when:
-  lot.status = READY_PICK                 // READY_PICK เท่านั้น
+eligible เมื่อ:
+  lot.status = READY_PICK                       // READY_PICK เท่านั้น
   AND lot.qcStatus ∈ { PASSED, PARTIALLY_PASSED }
   AND zone.isBlocked = false
-  AND availableUnits (= onHand - reserved) > 0
-  AND effectiveExpiry ยังเหลืออย่างน้อย 1 วันคลัง   // หมดอายุ "วันนี้" = หยิบไม่ได้
+  AND available (= onHand - reserved) > 0
+  AND calendar.isPickable(effectiveExpiry, now) // หมดอายุ "วันนี้" = หยิบไม่ได้
 
-sort by: effectiveExpiry ASC → receivedAt ASC → lotNumber ASC → zoneNumber ASC
+sort: effectiveExpiry ASC → receivedAt ASC → lotNumber ASC → zoneNumber ASC
 ```
 
-`RELEASED`/`AVAILABLE` **ไม่** eligible — ยืนยันด้วย test ของ reference (`../mini-wms/rm-wms/lib/wms.test.ts`)
-ของจะหยิบได้ต้องผ่าน QC order เท่านั้น ปรับได้ผ่าน `EligibilityPolicy`
+`RELEASED`/`AVAILABLE` **ไม่** eligible — ของหยิบได้ต้องผ่าน QC order เท่านั้น (ยืนยันใน `../mini-wms/rm-wms/lib/wms.test.ts`) ปรับได้ผ่าน `EligibilityPolicy`
 
-Implement ที่ `src/domain/inventory/services/FefoAllocator.ts` + `FefoEligibility.ts` — **ที่เดียว** ห้าม duplicate logic
+- `FefoEligibility.reasonFor()` — authority เดียวของ "หยิบได้ไหม"; `isEligibleForExecution()` ยอมให้ `available = 0` เพราะของถูก reserve ไว้แล้ว แต่ status/QC/zone/expiry ยังต้องผ่าน
+- `FefoAllocator` — pure planner, ไม่ persist ไม่ทำ reservation; shortage **return ไม่ throw** — caller ตัดสินใจ
+- `FefoAllocator.planMatches()` — เช็ค plan ที่เก็บไว้ยังตรงกับ FEFO ตอนนี้ (ก่อน reserve)
+- ห้าม duplicate FEFO ordering/eligibility ที่อื่นเด็ดขาด
 
-### 5.2 State Machines
+### 4.2 State Machines
 
 ```
 Receipt:    SESSION → ENTER_DETAILS → REVIEW → COMPLETED | CANCELLED
@@ -152,241 +169,113 @@ Pick Order: DRAFT → PLANNED → RESERVED → IN_PROGRESS → COMPLETED | PARTI
 Transfer:   DRAFT → SOURCE_VERIFIED → DESTINATION_VERIFIED → RESERVED → READY_TO_CONFIRM → COMPLETED
 ```
 
-State transition อยู่ใน domain entity method — ไม่ scatter if/else ใน route handler
+Transition อยู่ใน entity method (`PickOrder`, `QualityOrder`, `StockTransfer`, `ReceivingSession`, `ProductionBatch`, `CountPlan`) — ห้าม scatter if/else ใน route
 
-### 5.3 Reservation Pattern
+### 4.3 Reservation
 
 ```
 reserve:  available -= qty, reserved += qty
-confirm:  reserved -= qty, onHand -= qty  (issue)
+confirm:  reserved -= qty, onHand -= qty
 release:  reserved -= qty, available += qty
-expire:   cron ปล่อย reservation ที่หมดอายุ
+expire:   cron — app/api/cron/release-reservations
 ```
 
-### 5.4 Idempotency
+### 4.4 Optimistic locking
 
-Mutation ที่สร้าง entity ใหม่ **ต้อง** รับ header `Idempotency-Key` และ persist ใน DB
+`version: Int @default(0)` บน `Lot`, `LotStockLine`, `ReceivingSession`, `QualityOrder`, `PickOrder`, `StockTransfer`, `ProductionBatch`, `CountPlan`, `CountTask`
 
----
+`PrismaStockWriter` ใช้ raw SQL `WHERE id = ? AND version = ?` + arithmetic guard; affected rows = 0 → `OPTIMISTIC_LOCK_FAILURE`. Use case ต้องส่ง `expectedVersion` ที่อ่านมา
 
-## 6. API Conventions
+### 4.5 Idempotency
 
-### 6.1 Route Handler Template
+Mutation ที่สร้าง entity ใหม่: บังคับ header `Idempotency-Key` (`requireIdempotencyKey`) แล้ว
 
 ```typescript
-// app/api/{resource}/route.ts
-import { NextRequest, NextResponse } from "next/server";
-import { getActor } from "@/src/infrastructure/auth/actor";
-import { createXxx } from "@/src/application/{context}/use-cases/CreateXxx";
-import { container } from "@/src/infrastructure/di/container";
-import { mapDomainErrorToResponse } from "@/src/infrastructure/http/error-mapper";
-
-export async function POST(request: NextRequest) {
-  try {
-    const actor = await getActor(request);
-    const body = await request.json();
-    const idempotencyKey = request.headers.get("Idempotency-Key") ?? undefined;
-
-    const result = await container.unitOfWork.run((uow) =>
-      createXxx(uow, { ...body, actor, idempotencyKey })
-    );
-
-    return NextResponse.json(result, { status: 201 });
-  } catch (error) {
-    return mapDomainErrorToResponse(error);
-  }
-}
+const claim = await ctx.uow.idempotency.begin<T>({ scope: "picking.create", key, payload, actorId });
+if (claim.outcome === "REPLAY") return claim.response;
+// ...ทำงาน...
+await ctx.uow.idempotency.complete({ scope, key, response, resourceId });
 ```
 
-### 6.2 Error Response
+`scope` = `"{context}.{action}"` · payload ต่างแต่ key เดิม = `IDEMPOTENCY_CONFLICT` · `abandon()` ปล่อย key ที่ claim แล้วพัง
 
-```json
-{
-  "error": {
-    "code": "INSUFFICIENT_STOCK",
-    "message": "Human-readable message",
-    "details": {}
-  }
-}
-```
+### 4.6 Quantity
 
-### 6.3 Standard Error Codes
-
-| Code | HTTP | เมื่อไหร่ |
-|------|------|----------|
-| `MATERIAL_NOT_FOUND` | 404 | Master data ไม่มี |
-| `LOCATION_NOT_FOUND` | 404 | QR scan ไม่ match |
-| `INSUFFICIENT_STOCK` | 409 | Pick/Transfer สต็อกไม่พอ |
-| `FEFO_SEQUENCE_ERROR` | 409 | หยิบ lot ไม่ตามลำดับ FEFO |
-| `ZONE_CAPACITY_EXCEEDED` | 409 | Inbound/Transfer เกิน capacity |
-| `QC_NOT_PASSED` | 409 | Pick lot ที่ยังไม่ผ่าน QC |
-| `INSPECTOR_PERMISSION_REQUIRED` | 403 | RBAC |
-| `RECEIPT_IN_PROGRESS` | 409 | มี receiving session ค้าง |
-| `OPTIMISTIC_LOCK_FAILURE` | 409 | Concurrent update |
+`Units` value object (`src/domain/shared/value-objects/Units.ts`) — integer-based, ห้าม float arithmetic ใน domain. Prisma ใช้ `Decimal`
 
 ---
 
-## 7. Development Phases
+## 5. Auth / RBAC
 
-ทำทีละ phase — **อย่า skip** foundation
-
-| Phase | เป้าหมาย | DoD |
-|-------|----------|-----|
-| **0** | Scaffold + Prisma schema + FefoAllocator + UnitOfWork | tests pass, DB seed ได้ |
-| **1** | Inbound/Receiving module | flow scan → confirm → QC order created |
-| **2** | Quality Control module | start → results → pass/fail + stock status update |
-| **3** | Inventory overview + FEFO picking | pick persist DB, FEFO enforced |
-| **4** | Stock transfer | full transfer state machine |
-| **5** | Auth/RBAC + Production batch traceability | roles enforced, batch ↔ pick link |
-| **6** | Cycle count + E2E Playwright | critical flows covered |
-
-รายละเอียดแต่ละ phase และ copy-paste prompts → `../mini-wms/rm-wms/FULFILLMENT_ARCHITECTURE.md` section 8
+- `src/infrastructure/auth/actor.ts` — authentication boundary เดียว
+- `AUTH_DISABLED=true` (dev): stub actor + override ผ่าน `x-ffm-actor-id` / `x-ffm-actor-role` — honour **แค่ใน mode นี้** ห้ามทำให้กลายเป็น production bypass
+- `AUTH_DISABLED=false`: cookie session (`AUTH_SECRET` ≥ 16 chars) + อ่าน user ทุก request เพื่อให้ deactivate มีผลทันที
+- Authorization ทำใน domain: `requireRole(ctx.actor, [...])`
+- Roles: `RECEIVER` `QC_INSPECTOR` `WAREHOUSE_OPERATOR` `SUPERVISOR` `ADMIN`
 
 ---
 
-## 8. Agent Workflow (ทำตามนี้ทุก task)
+## 6. Workflow
 
-### ก่อนเขียนโค้ด
+**ก่อนเขียนโค้ด:** อ่าน reference ที่เกี่ยวข้องใน `../mini-wms/rm-wms/lib/` (behavior + edge cases + tests) → วางแผน layer → 1 bounded context ต่อ task
 
-1. อ่าน task ที่ user ขอ + phase ที่เกี่ยวข้อง
-2. เปิด reference ใน `../mini-wms/rm-wms/` — ดู behavior, edge cases, tests
-3. วางแผน layer ที่จะแตะ: domain → application → infrastructure → presentation
-4. **Minimize scope** — 1 bounded context ต่อ PR/task
+**ลำดับ implement:** domain + unit test → port interface + use case → Prisma repository + mapper → route handler → UI
 
-### ขณะ implement
+**หลังแก้:** `npm run lint && npm run typecheck && npm test && npm run build`
 
-1. เขียน domain + unit test ก่อน
-2. เขียน use case + port interface
-3. implement repository ใน infrastructure
-4. thin route handler + UI ถ้าจำเป็น
-5. Match naming/style ของโค้ดที่มีอยู่แล้วใน ffm
-
-### หลัง implement
-
-```bash
-npm run lint
-npm run typecheck    # เพิ่ม script ถ้ายังไม่มี
-npm test             # เพิ่ม vitest ถ้ายังไม่มี
-npm run build
-```
-
-### ห้ามทำ (unless user asks)
-
-- Commit / push git
-- สร้าง markdown ใหม่โดยไม่ถูกขอ
-- Import Prisma ใน domain/ หรือ application/
-- Duplicate FEFO logic นอก `FefoAllocator`
-- Over-engineer (helper 1-2 บรรทัด, abstraction ที่ใช้ครั้งเดียว)
+**ห้าม (unless user asks):**
+- commit / push
+- สร้าง markdown ไฟล์ใหม่
+- import Prisma ใน `domain/` หรือ `application/`
+- duplicate FEFO logic นอก `FefoAllocator` / `FefoEligibility`
+- เขียน try/catch หรือ `getActor` ใน route handler เอง (ใช้ `handleMutation`/`handleQuery`)
+- over-engineer (helper 1-2 บรรทัด, abstraction ใช้ครั้งเดียว)
 - เปลี่ยน API contract ที่มี consumer แล้วโดยไม่ migrate
 
 ---
 
-## 9. Reference Map — rm-wms → ffm
+## 7. Reference Map — rm-wms → ffm
 
-| Concern | rm-wms (reference) | ffm (target) |
-|---------|-------------------|--------------|
-| FEFO | `lib/wms.ts`, `lib/fefo-eligibility.ts` | `src/domain/inventory/services/FefoAllocator.ts` |
-| Inbound | `lib/inbound.ts` | `src/application/inbound/` |
-| QC | `lib/quality-control.ts` | `src/application/quality/` |
-| Picking | `lib/picking.ts` | `src/application/picking/` |
-| Transfer | `lib/stock-transfer.ts` | `src/application/transfer/` |
-| Schema | `prisma/schema.prisma` | `prisma/schema.prisma` (adapt, simplify dual model) |
-| QR | `lib/qr.ts` | `src/domain/shared/value-objects/QrPayload.ts` |
-| Tests | `lib/*.test.ts`, `app/**/*.test.ts` | `tests/domain/`, port แล้ว adapt |
-
-**สิ่งที่ไม่ copy มา:** in-memory state (`lib/store.ts`, `globalThis.__rmWmsPickingState`), fat lib monoliths
+| Concern | rm-wms | ffm |
+|---------|--------|-----|
+| FEFO | `lib/wms.ts`, `lib/fefo-eligibility.ts` | `src/domain/inventory/services/Fefo{Allocator,Eligibility}.ts` |
+| Inbound | `lib/inbound.ts` | `src/{domain,application}/inbound/` |
+| QC | `lib/quality-control.ts` | `src/{domain,application}/quality/` |
+| Picking | `lib/picking.ts` | `src/{domain,application}/picking/` |
+| Transfer | `lib/stock-transfer.ts` | `src/{domain,application}/transfer/` |
+| QR | `lib/qr.ts` | `src/domain/shared/value-objects/LocationQr.ts` |
+| Tests | `lib/*.test.ts` | `tests/domain/` |
 
 ---
 
-## 10. Database & Local Dev
-
-```bash
-# .env
-DATABASE_URL="mysql://root:@localhost:3306/ffm_wms"
-AUTH_DISABLED=true
-
-docker compose up -d
-npm run db:setup       # generate + migrate + seed + verify
-npm run dev
-```
-
-- ใช้ `version` field สำหรับ optimistic locking
-- Mutation สำคัญทำใน `$transaction` (ReadCommitted)
-- Quantity ใช้ `Decimal` ใน Prisma — ห้าม float arithmetic ใน domain
-
----
-
-## 11. UI Guidelines
-
-- Warehouse ops UI — mobile-friendly (scan flow)
-- Sidebar nav ตาม bounded context
-- Active receiving session → block navigation (pattern จาก rm-wms `ActiveReceivingGuard`)
-- Reuse QR scan component pattern จาก reference
-
----
-
-## 12. Testing Strategy
+## 8. Testing
 
 ```
-E2E Playwright     ← critical paths (receiving → QC → pick)
-Integration        ← API + MySQL
-Domain unit tests  ← FefoAllocator, state machines (no DB)
+tests/domain/**        unit, no DB — 11 files / 109 tests
+tests/e2e/*.api.spec   HTTP contract ผ่าน DB จริง
+tests/e2e/*.ui.spec    operator screens (Chromium)
 ```
+
+Playwright: `fullyParallel: false`, `workers: 1`, รันบน production build (`next start :3311`) เพราะ Next 16 ยอม dev server เดียวต่อ directory
 
 **Rule:** use case ใหม่ต้องมี domain unit test ก่อน integration test
 
 ---
 
-## 13. RBAC Roles (Phase 5+)
+## 9. UI
 
-```
-RECEIVER            → inbound mutations
-QC_INSPECTOR        → quality-control mutations
-WAREHOUSE_OPERATOR  → picking, transfer
-SUPERVISOR          → cancel, reopen, approve variance
-ADMIN               → all
-```
-
-`AUTH_DISABLED=true` ใน dev — ใช้ stub actor
+- Mobile-first (scan flow) · sidebar nav ตาม bounded context (`app/_components/AppShell.tsx`)
+- Shared primitives: `app/_components/ui.tsx` · scan: `QrScanner.tsx` (zxing + manual fallback) · fetch: `app/_lib/api.ts`
+- Active receiving session → block navigation
 
 ---
 
-## 14. Task Prompt Template
+## 10. Status
 
-เมื่อ user สั่งงาน ให้ agent ทำตาม template นี้:
+Core modules: inbound/receiving, quality control, inventory/FEFO picking, stock transfer, auth/RBAC, cron (release-reservations, reconcile-expiry), UI ทุกโมดูลที่เหลือ, E2E api + ui
 
-```
-Context: ffm WMS — read CLAUDE.md and ../mini-wms/rm-wms/FULFILLMENT_ARCHITECTURE.md
-Phase: [0-6]
-Task: [specific feature]
-Reference: ../mini-wms/rm-wms/[relevant files]
+**Out of scope (removed):** production batch, cycle count, expiry report
 
-Constraints:
-- Clean Architecture layers (domain → application → infrastructure → presentation)
-- No Prisma in domain/application
-- FEFO logic only in FefoAllocator
-- Minimize diff scope
-- Run lint + typecheck + test + build after changes
-- Do NOT commit unless asked
-```
+Master data: 5 materials · 5 containers · 6 zones each (30 zones) · Sacks 30/zone (180/ตู้) · Cartons 40/zone (240/ตู้)
 
----
-
-## 15. Current Status
-
-| Item | Status |
-|------|--------|
-| Next.js scaffold | ✅ |
-| Prisma + MySQL (docker, host port 3307) | ✅ Phase 0 |
-| Clean architecture scaffold + DI + UnitOfWork | ✅ Phase 0 |
-| `FefoAllocator` / `FefoEligibility` / `WarehouseCalendar` | ✅ Phase 0 |
-| Inbound/Receiving ครบ flow + API | ✅ Phase 1 |
-| Quality Control domain (aggregate + tests) | ✅ — use cases/API ยังไม่ทำ |
-| Picking / Transfer / Production / Cycle count | ❌ Phase 3–6 |
-| UI ทุกหน้า | ❌ |
-| Domain unit tests | ✅ 61 tests ผ่าน |
-| Reference available | ✅ `../mini-wms/rm-wms` |
-
-**แผนงานละเอียด + DoD ทุก phase → `IMPLEMENTATION_PLAN.md`**
-
-**Next action (Phase 2):** QC use cases + `app/api/quality-control/**` (ดู `IMPLEMENTATION_PLAN.md` §4)
+> `IMPLEMENTATION_PLAN.md` §3 และ `FULFILLMENT_ARCHITECTURE.md` เขียนไว้ตอน Phase 1 — ส่วน "ยังไม่ทำ" ล้าสมัย ใช้อ่าน design rationale/DoD ได้ แต่ยึดโค้ดจริงเป็นหลัก

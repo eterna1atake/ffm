@@ -30,13 +30,11 @@ type PickList = {
     displayUnit: string;
   }[];
 };
-type Expiry = { totals: { lots: number; expiredUnits: number; expiringSoonUnits: number } };
 
 export default function DashboardPage() {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [qc, setQc] = useState<QcList | null>(null);
   const [picks, setPicks] = useState<PickList | null>(null);
-  const [expiry, setExpiry] = useState<Expiry | null>(null);
   const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
@@ -44,19 +42,18 @@ export default function DashboardPage() {
       api<Overview>("/api/containers/overview"),
       api<QcList>("/api/quality-control/orders?view=PENDING"),
       api<PickList>("/api/picks?scope=OPEN"),
-      api<Expiry>("/api/reports/expiry"),
     ])
-      .then(([o, q, p, e]) => {
+      .then(([o, q, p]) => {
         setOverview(o);
         setQc(q);
         setPicks(p);
-        setExpiry(e);
       })
       .catch(setError);
   }, []);
 
   const onHand = overview?.containers.reduce((sum, item) => sum + item.onHandUnits, 0) ?? 0;
   const pickable = overview?.containers.reduce((sum, item) => sum + item.availableToPickUnits, 0) ?? 0;
+  const expiredLots = overview?.containers.reduce((sum, item) => sum + item.expiredLots, 0) ?? 0;
 
   return (
     <>
@@ -67,7 +64,7 @@ export default function DashboardPage() {
         <Stat label="On hand" value={onHand} />
         <Stat label="FEFO ready" value={pickable} />
         <Stat label="Awaiting QC" value={qc?.items.length ?? 0} />
-        <Stat label="Expired units" value={expiry?.totals.expiredUnits ?? 0} tone="bad" />
+        <Stat label="Expired lots" value={expiredLots} tone="bad" />
       </div>
 
       <Card

@@ -44,7 +44,8 @@ cp .env.example .env
 
 | ตัวแปร | ค่า default | ความหมาย |
 |--------|-------------|----------|
-| `DATABASE_URL` | `mysql://root:@localhost:3307/ffm_wms` | connection string ของ Prisma |
+| `DATABASE_URL` | `postgres://...@db.prisma.io:5432/postgres?sslmode=require` | connection string ของ Prisma (Prisma Postgres) |
+| `LEGACY_MYSQL_URL` | `mysql://root:@127.0.0.1:3307/ffm_wms` | MySQL เดิมใน docker — ใช้เฉพาะตอน export ข้อมูลไป migrate |
 | `FFM_MYSQL_PORT` | `3307` | port MySQL บนเครื่อง host |
 | `FFM_PHPMYADMIN_PORT` | `8081` | port phpMyAdmin |
 | `AUTH_DISABLED` | `true` | ปิด auth จริงใน dev — ใช้ stub actor |
@@ -53,24 +54,27 @@ cp .env.example .env
 
 ---
 
-## 3. สตาร์ท Database (Docker)
+## 3. Database
+
+ระบบใช้ **Prisma Postgres** (Vercel) เป็น database หลัก — ไม่ต้องสตาร์ท container ใดๆ
+ใส่ `DATABASE_URL` จาก dashboard ลงใน `.env` แล้วข้ามไปหัวข้อ 4 ได้เลย
+
+docker-compose ในโปรเจกต์เหลือไว้เพื่อ **อ่านข้อมูล MySQL เดิม** ตอน migrate เท่านั้น:
 
 ```bash
-docker compose up -d
+docker compose up -d              # ffm-mysql :3307 + ffm-phpmyadmin :8081
+npm run db:export-mysql           # dump ทุกตารางเป็น JSON snapshot
+npm run db:import-postgres        # โหลด snapshot เข้า DATABASE_URL (Postgres)
+npm run db:compare                # เทียบ row count MySQL ↔ Postgres
+npm run db:verify                 # ตรวจ invariant ของข้อมูล
 ```
 
-ตรวจสอบว่า container รันและ healthy:
+`db:export-mysql` อ่านจาก `LEGACY_MYSQL_URL` และ generate Prisma client ชั่วคราวเอง
+จึงใช้ได้แม้ `schema.prisma` จะเป็น provider `postgresql` แล้ว
+snapshot ออกที่ `prisma/snapshots/mysql-snapshot.json` (gitignored)
+`db:import-postgres` รับ `--dry-run` และ `--truncate` (ล้างตารางปลายทางก่อนโหลด)
 
-```bash
-docker compose ps
-```
-
-ควรเห็น:
-
-- `ffm-mysql` — MySQL 8 บน port **3307**
-- `ffm-phpmyadmin` — phpMyAdmin บน port **8081**
-
-### phpMyAdmin
+### phpMyAdmin (MySQL เดิมเท่านั้น)
 
 เปิด [http://localhost:8081](http://localhost:8081)
 
@@ -94,7 +98,7 @@ npm run db:setup
 
 ```bash
 npm run db:generate   # prisma generate
-npm run db:push       # sync schema → MySQL (ไม่มี migration files)
+npm run db:push       # sync schema → Postgres (ไม่มี migration files)
 npm run db:seed       # materials, containers, zones, QR labels, users
 npm run db:verify     # ตรวจ invariant ของข้อมูล seed
 ```

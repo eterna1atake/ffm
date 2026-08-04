@@ -44,11 +44,11 @@ export class PrismaStockWriter implements IStockWriter {
 
   async reserve(input: StockLineRef & { quantityUnits: number }) {
     const affected = await this.tx.$executeRaw`
-      UPDATE LotStockLine
-      SET reservedUnits = reservedUnits + ${input.quantityUnits}, version = version + 1
-      WHERE id = ${input.stockLineId}
-        AND version = ${input.expectedVersion}
-        AND quantityUnits - reservedUnits >= ${input.quantityUnits}
+      UPDATE "LotStockLine"
+      SET "reservedUnits" = "reservedUnits" + ${input.quantityUnits}, "version" = "version" + 1
+      WHERE "id" = ${input.stockLineId}
+        AND "version" = ${input.expectedVersion}
+        AND "quantityUnits" - "reservedUnits" >= ${input.quantityUnits}
     `;
     if (affected === 0) await this.diagnose(input, "reserve");
     return { version: input.expectedVersion + 1 };
@@ -56,11 +56,11 @@ export class PrismaStockWriter implements IStockWriter {
 
   async release(input: StockLineRef & { quantityUnits: number }) {
     const affected = await this.tx.$executeRaw`
-      UPDATE LotStockLine
-      SET reservedUnits = reservedUnits - ${input.quantityUnits}, version = version + 1
-      WHERE id = ${input.stockLineId}
-        AND version = ${input.expectedVersion}
-        AND reservedUnits >= ${input.quantityUnits}
+      UPDATE "LotStockLine"
+      SET "reservedUnits" = "reservedUnits" - ${input.quantityUnits}, "version" = "version" + 1
+      WHERE "id" = ${input.stockLineId}
+        AND "version" = ${input.expectedVersion}
+        AND "reservedUnits" >= ${input.quantityUnits}
     `;
     if (affected === 0) await this.diagnose(input, "release");
     return { version: input.expectedVersion + 1 };
@@ -71,14 +71,14 @@ export class PrismaStockWriter implements IStockWriter {
     if (!before) throw new DomainError("LOT_NOT_FOUND", undefined, { stockLineId: input.stockLineId });
 
     const affected = await this.tx.$executeRaw`
-      UPDATE LotStockLine
-      SET quantityUnits = quantityUnits - ${input.quantityUnits},
-          reservedUnits = reservedUnits - ${input.quantityUnits},
-          version = version + 1
-      WHERE id = ${input.stockLineId}
-        AND version = ${input.expectedVersion}
-        AND reservedUnits >= ${input.quantityUnits}
-        AND quantityUnits >= ${input.quantityUnits}
+      UPDATE "LotStockLine"
+      SET "quantityUnits" = "quantityUnits" - ${input.quantityUnits},
+          "reservedUnits" = "reservedUnits" - ${input.quantityUnits},
+          "version" = "version" + 1
+      WHERE "id" = ${input.stockLineId}
+        AND "version" = ${input.expectedVersion}
+        AND "reservedUnits" >= ${input.quantityUnits}
+        AND "quantityUnits" >= ${input.quantityUnits}
     `;
     if (affected === 0) await this.diagnose(input, "issue");
 
@@ -94,11 +94,11 @@ export class PrismaStockWriter implements IStockWriter {
     if (!before) throw new DomainError("LOT_NOT_FOUND", undefined, { stockLineId: input.stockLineId });
 
     const affected = await this.tx.$executeRaw`
-      UPDATE LotStockLine
-      SET quantityUnits = quantityUnits - ${input.quantityUnits}, version = version + 1
-      WHERE id = ${input.stockLineId}
-        AND version = ${input.expectedVersion}
-        AND quantityUnits - reservedUnits >= ${input.quantityUnits}
+      UPDATE "LotStockLine"
+      SET "quantityUnits" = "quantityUnits" - ${input.quantityUnits}, "version" = "version" + 1
+      WHERE "id" = ${input.stockLineId}
+        AND "version" = ${input.expectedVersion}
+        AND "quantityUnits" - "reservedUnits" >= ${input.quantityUnits}
     `;
     if (affected === 0) await this.diagnose(input, "writeOff");
 

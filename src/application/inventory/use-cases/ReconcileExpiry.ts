@@ -1,4 +1,3 @@
-import { FefoEligibility } from "../../../domain/inventory/services/FefoEligibility";
 import type { UseCaseContext } from "../../shared/UseCaseContext";
 
 /**
@@ -38,50 +37,6 @@ export async function reconcileExpiredStock(ctx: UseCaseContext) {
   }
 
   return { checkedLots: seen.size, expired };
-}
-
-/**
- * Expiry dashboard: what is already dead, what dies this fortnight, and what is
- * blocked from picking for some other reason.
- */
-export async function getExpiryDashboard(ctx: UseCaseContext) {
-  const now = ctx.clock.now();
-  const candidates = await ctx.uow.stockReader.findPickCandidates({ now });
-  const eligibility = new FefoEligibility(ctx.calendar);
-
-  const rows = candidates.map((lot) => ({
-    lotId: lot.lotId,
-    lotNumber: lot.lotNumber,
-    materialSku: lot.materialSku,
-    materialName: lot.materialName,
-    containerCode: lot.containerCode,
-    qrZoneCode: lot.qrZoneCode,
-    onHandUnits: lot.onHand.value,
-    reservedUnits: lot.reserved.value,
-    status: lot.status,
-    qcStatus: lot.qcStatus,
-    effectiveExpiry: lot.effectiveExpiry.toISOString(),
-    expiryState: ctx.calendar.state(lot.effectiveExpiry, now),
-    daysUntilExpiry: ctx.calendar.daysUntil(lot.effectiveExpiry, now),
-    ineligibleReason: eligibility.reasonFor(lot, now),
-  }));
-
-  return {
-    generatedAt: now.toISOString(),
-    expired: rows.filter((row) => row.expiryState === "EXPIRED"),
-    expiringToday: rows.filter((row) => row.expiryState === "EXPIRING_TODAY"),
-    expiringSoon: rows.filter((row) => row.expiryState === "EXPIRING_SOON"),
-    blocked: rows.filter((row) => row.ineligibleReason !== null && row.expiryState === "NORMAL"),
-    totals: {
-      lots: rows.length,
-      expiredUnits: rows
-        .filter((row) => row.expiryState === "EXPIRED")
-        .reduce((sum, row) => sum + row.onHandUnits, 0),
-      expiringSoonUnits: rows
-        .filter((row) => row.expiryState === "EXPIRING_SOON" || row.expiryState === "EXPIRING_TODAY")
-        .reduce((sum, row) => sum + row.onHandUnits, 0),
-    },
-  };
 }
 
 /**

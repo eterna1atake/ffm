@@ -270,9 +270,9 @@ export class PrismaQualityRepository implements IQualityRepository {
     if (options?.lock && row.lot.stockLines.length) {
       // Lock every balance line of the lot: a QC verdict rewrites all of them.
       await this.tx.$queryRaw(Prisma.sql`
-        SELECT id FROM LotStockLine
-        WHERE id IN (${Prisma.join(row.lot.stockLines.map((line) => line.id))})
-        ORDER BY id FOR UPDATE
+        SELECT "id" FROM "LotStockLine"
+        WHERE "id" IN (${Prisma.join(row.lot.stockLines.map((line) => line.id))})
+        ORDER BY "id" FOR UPDATE
       `);
     }
 
@@ -484,7 +484,7 @@ export class PrismaQualityRepository implements IQualityRepository {
 
   async findReturnById(id: string, options?: { lock?: boolean }) {
     if (options?.lock) {
-      await this.tx.$queryRaw`SELECT id FROM ReturnPreparation WHERE id = ${id} FOR UPDATE`;
+      await this.tx.$queryRaw`SELECT "id" FROM "ReturnPreparation" WHERE "id" = ${id} FOR UPDATE`;
     }
     const row = await this.tx.returnPreparation.findUnique({ where: { id } });
     return row ? toReturnPreparation(row) : null;
@@ -550,6 +550,6 @@ export class PrismaQualityRepository implements IQualityRepository {
   }
 
   private lock(id: string) {
-    return this.tx.$queryRaw`SELECT id FROM QualityOrder WHERE id = ${id} FOR UPDATE`;
+    return this.tx.$queryRaw`SELECT "id" FROM "QualityOrder" WHERE "id" = ${id} FOR UPDATE`;
   }
 }

@@ -3,7 +3,7 @@
 // Reverse-engineered from ../mini-wms/rm-wms with the dual StockUnit/ZoneLotInventory model collapsed.
 
 datasource db {
-  provider = "mysql"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -54,8 +54,6 @@ model Material {
   pickOrders            PickOrder[]
   stockTransfers        StockTransfer[]
   returnPreparations    ReturnPreparation[]
-  bomLines              BatchBomLine[]
-  materialIssues        MaterialIssue[]
 
   @@index([isActive, sku])
 }
@@ -101,7 +99,6 @@ model Zone {
   destinationTransfers             StockTransfer[]        @relation("TransferDestinationZone")
   transferReservations             TransferReservation[]
   pickAllocations                  PickAllocation[]
-  countTasks                       CountTask[]
 
   @@unique([containerId, number])
   @@unique([containerId, code])
@@ -182,7 +179,6 @@ model Lot {
   pickAllocations       PickAllocation[]
   stockTransfers        StockTransfer[]
   returnPreparations    ReturnPreparation[]
-  countLines            CountLine[]
 
   @@unique([materialId, lotNumber])
   @@index([materialId, status, expiryAt])
@@ -617,13 +613,11 @@ enum PickAllocationStatus {
 }
 
 model PickOrder {
-  id                String          @id @default(cuid())
-  pickNumber        String          @unique
-  materialId        String
-  /// Set when the pick was raised by a production batch's BOM explosion.
-  materialIssueId   String?         @unique
-  destination       String          @default("Production Area")
-  requestedUnits    Int
+  id              String          @id @default(cuid())
+  pickNumber      String          @unique
+  materialId      String
+  destination     String          @default("Staging Area")
+  requestedUnits  Int
   allocatedUnits    Int             @default(0)
   pickedUnits       Int             @default(0)
   shortageUnits     Int             @default(0)
@@ -639,9 +633,8 @@ model PickOrder {
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
 
-  material      Material         @relation(fields: [materialId], references: [id])
-  allocations   PickAllocation[]
-  materialIssue MaterialIssue?   @relation(fields: [materialIssueId], references: [id])
+  material    Material         @relation(fields: [materialId], references: [id])
+  allocations PickAllocation[]
 
   @@index([status, createdAt])
   @@index([materialId, createdAt])
@@ -757,168 +750,6 @@ model TransferReservation {
   @@unique([transferId, type])
   @@index([zoneId, type, status, expiresAt])
   @@index([stockLineId, type, status])
-}
-
-// ── Production (batch traceability) ───────────────────────────────────────────
-
-enum ProductionBatchStatus {
-  PLANNED
-  MATERIALS_REQUESTED
-  IN_PROGRESS
-  COMPLETED
-  CANCELLED
-}
-
-enum MaterialIssueStatus {
-  PENDING
-  PICKING
-  ISSUED
-  PARTIALLY_ISSUED
-  CANCELLED
-}
-
-model ProductionBatch {
-  id             String                @id @default(cuid())
-  batchNumber    String                @unique
-  productSku     String
-  productName    String
-  plannedUnits   Int
-  status         ProductionBatchStatus  @default(PLANNED)
-  scheduledAt    DateTime
-  startedAt      DateTime?
-  completedAt    DateTime?
-  cancelledAt    DateTime?
-  note           String?               @db.Text
-  createdBy      String
-  version        Int                   @default(0)
-  idempotencyKey String                @unique
-  createdAt      DateTime              @default(now())
-  updatedAt      DateTime              @updatedAt
-
-  bomLines       BatchBomLine[]
-  materialIssues MaterialIssue[]
-
-  @@index([status, scheduledAt])
-  @@index([productSku, scheduledAt])
-}
-
-/// Exploded bill of materials for one batch: how many units of each raw material.
-model BatchBomLine {
-  id            String   @id @default(cuid())
-  batchId       String
-  materialId    String
-  unitsPerBatch Decimal  @db.Decimal(12, 4)
-  requiredUnits Int
-  createdAt     DateTime @default(now())
-
-  batch         ProductionBatch @relation(fields: [batchId], references: [id])
-  material      Material        @relation(fields: [materialId], references: [id])
-  materialIssue MaterialIssue?
-
-  @@unique([batchId, materialId])
-}
-
-/// The traceability link: batch ← issue → pick order → allocations → lots.
-model MaterialIssue {
-  id            String              @id @default(cuid())
-  batchId       String
-  bomLineId     String              @unique
-  materialId    String
-  requiredUnits Int
-  issuedUnits   Int                 @default(0)
-  status        MaterialIssueStatus @default(PENDING)
-  issuedAt      DateTime?
-  issuedBy      String?
-  createdAt     DateTime            @default(now())
-  updatedAt     DateTime            @updatedAt
-
-  batch     ProductionBatch @relation(fields: [batchId], references: [id])
-  bomLine   BatchBomLine    @relation(fields: [bomLineId], references: [id])
-  material  Material        @relation(fields: [materialId], references: [id])
-  pickOrder PickOrder?
-
-  @@index([batchId, status])
-  @@index([materialId, status])
-}
-
-// ── Cycle count ───────────────────────────────────────────────────────────────
-
-enum CountPlanStatus {
-  PLANNED
-  IN_PROGRESS
-  REVIEW
-  POSTED
-  CANCELLED
-}
-
-enum CountTaskStatus {
-  PLANNED
-  IN_PROGRESS
-  COUNTED
-  CANCELLED
-}
-
-model CountPlan {
-  id             String          @id @default(cuid())
-  planNumber     String          @unique
-  name           String
-  status         CountPlanStatus @default(PLANNED)
-  varianceThresholdUnits Int     @default(0)
-  scheduledAt    DateTime
-  postedAt       DateTime?
-  postedBy       String?
-  cancelledAt    DateTime?
-  createdBy      String
-  version        Int             @default(0)
-  idempotencyKey String          @unique
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
-
-  tasks CountTask[]
-
-  @@index([status, scheduledAt])
-}
-
-/// One zone to count. The zone is blocked for the duration.
-model CountTask {
-  id          String          @id @default(cuid())
-  planId      String
-  zoneId      String
-  status      CountTaskStatus @default(PLANNED)
-  countedBy   String?
-  countedAt   DateTime?
-  version     Int             @default(0)
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
-
-  plan  CountPlan   @relation(fields: [planId], references: [id])
-  zone  Zone        @relation(fields: [zoneId], references: [id])
-  lines CountLine[]
-
-  @@unique([planId, zoneId])
-  @@index([status])
-}
-
-/// Counted vs system quantity for one lot in one zone.
-model CountLine {
-  id            String   @id @default(cuid())
-  taskId        String
-  lotId         String
-  stockLineId   String?
-  systemUnits   Int
-  countedUnits  Int?
-  varianceUnits Int      @default(0)
-  note          String?  @db.Text
-  approvedBy    String?
-  approvedAt    DateTime?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-
-  task CountTask @relation(fields: [taskId], references: [id])
-  lot  Lot       @relation(fields: [lotId], references: [id])
-
-  @@unique([taskId, lotId])
-  @@index([lotId])
 }
 
 // ── Cross-cutting ─────────────────────────────────────────────────────────────

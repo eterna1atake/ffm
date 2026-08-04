@@ -84,13 +84,10 @@ test.describe("operator screens", () => {
     await expect(page.getByRole("button", { name: "Reserve stock" })).toBeVisible();
   });
 
-  test("containers, transfers, production, cycle count and expiry pages render", async ({ page }) => {
+  test("containers and transfers pages render", async ({ page }) => {
     for (const [path, heading] of [
       ["/containers", "Containers"],
       ["/stock-transfers", "Stock transfer"],
-      ["/production", "Production batches"],
-      ["/cycle-count", "Cycle count"],
-      ["/reports/expiry", "Expiry report"],
     ] as const) {
       await page.goto(path);
       await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
@@ -106,9 +103,6 @@ test.describe("operator screens", () => {
       "Containers",
       "FEFO Picking",
       "Stock Transfer",
-      "Production",
-      "Cycle Count",
-      "Expiry Report",
     ]) {
       await expect(page.getByRole("link", { name: label })).toBeVisible();
     }

@@ -5,14 +5,12 @@ import type {
   UnitOfWork,
 } from "../../application/shared/ports/IUnitOfWork";
 import { PrismaAuditLogger } from "./repositories/PrismaAuditLogger";
-import { PrismaCountRepository } from "./repositories/PrismaCountRepository";
 import { PrismaIdempotencyStore } from "./repositories/PrismaIdempotencyStore";
 import { PrismaInboundRepository } from "./repositories/PrismaInboundRepository";
 import { PrismaInventoryLedger } from "./repositories/PrismaInventoryLedger";
 import { PrismaLocationDirectory } from "./repositories/PrismaLocationDirectory";
 import { PrismaMaterialCatalog } from "./repositories/PrismaMaterialCatalog";
 import { PrismaPickRepository } from "./repositories/PrismaPickRepository";
-import { PrismaProductionRepository } from "./repositories/PrismaProductionRepository";
 import { PrismaQualityRepository } from "./repositories/PrismaQualityRepository";
 import { PrismaScanJournal } from "./repositories/PrismaScanJournal";
 import { PrismaTransferRepository } from "./repositories/PrismaTransferRepository";
@@ -70,8 +68,6 @@ export class PrismaUnitOfWorkRunner implements IUnitOfWorkRunner {
       quality: new PrismaQualityRepository(tx),
       picking: new PrismaPickRepository(tx),
       transfers: new PrismaTransferRepository(tx),
-      production: new PrismaProductionRepository(tx),
-      counting: new PrismaCountRepository(tx),
       idempotency: new PrismaIdempotencyStore(tx, this.idempotencyTtlHours),
       audit: new PrismaAuditLogger(tx),
       scanJournal: this.scanJournal,
