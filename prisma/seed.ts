@@ -6,6 +6,7 @@ import {
   ZONE_LETTERS,
   locationPayload,
 } from "../src/infrastructure/master-data/material-master";
+import { DEFAULT_INSPECTION_TESTS } from "../src/infrastructure/quality/default-inspection-tests";
 import { hashPassword } from "../src/infrastructure/auth/password";
 
 loadEnvConfig(process.cwd());
@@ -99,10 +100,48 @@ async function seedMasterData(prisma: PrismaClient) {
   });
 }
 
+async function ensureMissingInspectionTests(prisma: PrismaClient) {
+  const shelfLife = DEFAULT_INSPECTION_TESTS.find((test) => test.code === "REMAINING_SHELF_LIFE");
+  if (!shelfLife) return;
+
+  const templates = await prisma.inspectionTemplate.findMany({ select: { id: true } });
+  for (const template of templates) {
+    const exists = await prisma.inspectionTestDefinition.findFirst({
+      where: { inspectionTemplateId: template.id, code: shelfLife.code },
+      select: { id: true },
+    });
+    if (exists) continue;
+
+    const lotMatch = await prisma.inspectionTestDefinition.findFirst({
+      where: { inspectionTemplateId: template.id, code: "LOT_NUMBER_MATCH" },
+      select: { displayOrder: true },
+    });
+    const displayOrder = (lotMatch?.displayOrder ?? 3) + 1;
+
+    await prisma.inspectionTestDefinition.create({
+      data: {
+        inspectionTemplateId: template.id,
+        code: shelfLife.code,
+        name: shelfLife.name,
+        description: shelfLife.description,
+        resultType: shelfLife.resultType,
+        isRequired: shelfLife.isRequired,
+        unit: shelfLife.unit ?? null,
+        minimumValue: shelfLife.minimumValue ?? null,
+        maximumValue: shelfLife.maximumValue ?? null,
+        allowedValuesJson: shelfLife.allowedValues ?? undefined,
+        failureBlocksPass: shelfLife.failureBlocksPass,
+        displayOrder,
+      },
+    });
+  }
+}
+
 async function main() {
   const prisma = new PrismaClient();
   try {
     await seedMasterData(prisma);
+    await ensureMissingInspectionTests(prisma);
     const [materials, containers, zones, labels, users] = await Promise.all([
       prisma.material.count({ where: { isActive: true } }),
       prisma.container.count({ where: { isActive: true } }),

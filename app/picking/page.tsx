@@ -2,7 +2,19 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Button, Card, Empty, ErrorBanner, Field, Pill, Row, Rows, inputClass, statusTone } from "../_components/ui";
+import {
+  Button,
+  Card,
+  Empty,
+  ErrorBanner,
+  Field,
+  Pill,
+  Row,
+  Rows,
+  SkeletonRows,
+  inputClass,
+  statusTone,
+} from "../_components/ui";
 import { api, newIdempotencyKey } from "../_lib/api";
 
 type Material = { id: string; sku: string; name: string; displayUnit: string; availableUnits: number; label: string };
@@ -25,6 +37,7 @@ export default function PickingPage() {
   const [form, setForm] = useState({ materialId: "", requestedUnits: "", note: "" });
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   const refresh = () =>
     Promise.all([api<{ items: Material[] }>("/api/picks/materials"), api<{ items: Pick[] }>("/api/picks")])
@@ -35,7 +48,9 @@ export default function PickingPage() {
       .catch(setError);
 
   useEffect(() => {
-    void refresh();
+    // Only the first load blanks the screen; a refresh after a mutation keeps
+    // the current rows on screen instead of flashing skeletons.
+    void refresh().finally(() => setLoading(false));
   }, []);
 
   const selected = materials.find((material) => material.id === form.materialId);
@@ -76,9 +91,10 @@ export default function PickingPage() {
               className={inputClass}
               value={form.materialId}
               onChange={(event) => setForm({ ...form, materialId: event.target.value })}
+              disabled={loading}
               required
             >
-              <option value="">Select a material…</option>
+              <option value="">{loading ? "Loading materials…" : "Select a material…"}</option>
               {materials.map((material) => (
                 <option key={material.id} value={material.id}>
                   {material.label}
@@ -109,34 +125,38 @@ export default function PickingPage() {
               maxLength={500}
             />
           </Field>
-          <Button type="submit" full disabled={busy || !form.materialId || !form.requestedUnits}>
+          <Button type="submit" full loading={busy} disabled={!form.materialId || !form.requestedUnits}>
             {busy ? "Planning…" : "Create pick and plan FEFO"}
           </Button>
         </form>
       </Card>
 
       <Card title="Pick orders">
-        <Rows>
-          {picks.length ? (
-            picks.map((pick) => (
-              <Row key={pick.id} onClick={() => router.push(`/picking/${pick.id}`)}>
-                <div className="min-w-0">
-                  <p className="truncate font-semibold">{pick.materialName}</p>
-                  <p className="font-mono text-xs text-muted">{pick.pickNumber}</p>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className="tabular text-xs text-muted">
-                    {pick.pickedUnits}/{pick.requestedUnits} {pick.displayUnit}
-                  </span>
-                  {pick.shortageUnits > 0 && <Pill tone="warn">-{pick.shortageUnits}</Pill>}
-                  <Pill tone={statusTone(pick.status)}>{pick.status.replaceAll("_", " ")}</Pill>
-                </div>
-              </Row>
-            ))
-          ) : (
-            <Empty>No pick orders yet.</Empty>
-          )}
-        </Rows>
+        {loading ? (
+          <SkeletonRows rows={4} />
+        ) : (
+          <Rows>
+            {picks.length ? (
+              picks.map((pick) => (
+                <Row key={pick.id} onClick={() => router.push(`/picking/${pick.id}`)}>
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold">{pick.materialName}</p>
+                    <p className="font-mono text-xs text-muted">{pick.pickNumber}</p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="tabular text-xs text-muted">
+                      {pick.pickedUnits}/{pick.requestedUnits} {pick.displayUnit}
+                    </span>
+                    {pick.shortageUnits > 0 && <Pill tone="warn">-{pick.shortageUnits}</Pill>}
+                    <Pill tone={statusTone(pick.status)}>{pick.status.replaceAll("_", " ")}</Pill>
+                  </div>
+                </Row>
+              ))
+            ) : (
+              <Empty>No pick orders yet.</Empty>
+            )}
+          </Rows>
+        )}
       </Card>
     </>
   );

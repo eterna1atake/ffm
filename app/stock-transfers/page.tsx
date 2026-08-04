@@ -2,7 +2,19 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Button, Card, Empty, ErrorBanner, Field, Pill, Row, Rows, inputClass, statusTone } from "../_components/ui";
+import {
+  Button,
+  Card,
+  Empty,
+  ErrorBanner,
+  Field,
+  Pill,
+  Row,
+  Rows,
+  SkeletonRows,
+  inputClass,
+  statusTone,
+} from "../_components/ui";
 import { api, newIdempotencyKey } from "../_lib/api";
 
 type Material = { id: string; sku: string; name: string; displayUnit: string };
@@ -26,6 +38,7 @@ export default function StockTransfersPage() {
   const [form, setForm] = useState({ materialId: "", quantityUnits: "", reasonCode: "" });
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     // Transfers may move any material, not only FEFO-ready stock, so this list
@@ -47,7 +60,8 @@ export default function StockTransfersPage() {
         );
         setTransfers(list.items);
       })
-      .catch(setError);
+      .catch(setError)
+      .finally(() => setLoading(false));
   }, []);
 
   return (
@@ -85,9 +99,10 @@ export default function StockTransfersPage() {
               className={inputClass}
               value={form.materialId}
               onChange={(event) => setForm({ ...form, materialId: event.target.value })}
+              disabled={loading}
               required
             >
-              <option value="">Select a material…</option>
+              <option value="">{loading ? "Loading materials…" : "Select a material…"}</option>
               {materials.map((material) => (
                 <option key={material.id} value={material.id}>
                   {material.name} ({material.sku})
@@ -114,35 +129,39 @@ export default function StockTransfersPage() {
               onChange={(event) => setForm({ ...form, reasonCode: event.target.value.toUpperCase() })}
             />
           </Field>
-          <Button type="submit" full disabled={busy || !form.materialId || !form.quantityUnits}>
+          <Button type="submit" full loading={busy} disabled={loading || !form.materialId || !form.quantityUnits}>
             {busy ? "Creating…" : "Create transfer"}
           </Button>
         </form>
       </Card>
 
       <Card title="Transfers">
-        <Rows>
-          {transfers.length ? (
-            transfers.map((transfer) => (
-              <Row key={transfer.id} onClick={() => router.push(`/stock-transfers/${transfer.id}`)}>
-                <div className="min-w-0">
-                  <p className="truncate font-semibold">{transfer.materialName}</p>
-                  <p className="font-mono text-xs text-muted">
-                    {transfer.transferNumber} · {transfer.sourceZone ?? "?"} → {transfer.destinationZone ?? "?"}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className="tabular text-xs text-muted">
-                    {transfer.quantityUnits} {transfer.displayUnit}
-                  </span>
-                  <Pill tone={statusTone(transfer.status)}>{transfer.status.replaceAll("_", " ")}</Pill>
-                </div>
-              </Row>
-            ))
-          ) : (
-            <Empty>No transfers yet.</Empty>
-          )}
-        </Rows>
+        {loading ? (
+          <SkeletonRows rows={4} />
+        ) : (
+          <Rows>
+            {transfers.length ? (
+              transfers.map((transfer) => (
+                <Row key={transfer.id} onClick={() => router.push(`/stock-transfers/${transfer.id}`)}>
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold">{transfer.materialName}</p>
+                    <p className="font-mono text-xs text-muted">
+                      {transfer.transferNumber} · {transfer.sourceZone ?? "?"} → {transfer.destinationZone ?? "?"}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="tabular text-xs text-muted">
+                      {transfer.quantityUnits} {transfer.displayUnit}
+                    </span>
+                    <Pill tone={statusTone(transfer.status)}>{transfer.status.replaceAll("_", " ")}</Pill>
+                  </div>
+                </Row>
+              ))
+            ) : (
+              <Empty>No transfers yet.</Empty>
+            )}
+          </Rows>
+        )}
       </Card>
     </>
   );

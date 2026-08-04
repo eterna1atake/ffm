@@ -179,6 +179,14 @@ export class PrismaInboundRepository implements IInboundRepository {
   }
 
   async createReceipt(input: Parameters<IInboundRepository["createReceipt"]>[0]): Promise<PersistedReceipt> {
+    // Read first: the receipt is created with its lines in one nested write, which
+    // `skipDuplicates` cannot express, and a raised unique violation would abort
+    // the Postgres transaction before the replay could be read back.
+    const replay = await this.tx.inboundReceipt.findUnique({
+      where: { idempotencyKey: input.idempotencyKey },
+    });
+    if (replay) return toPersistedReceipt(replay);
+
     try {
       const row = await this.tx.inboundReceipt.create({
         data: {
@@ -216,11 +224,13 @@ export class PrismaInboundRepository implements IInboundRepository {
       });
       return toPersistedReceipt(row);
     } catch (error) {
+      // The replay is caught by the pre-read above. Reaching here means a genuine
+      // concurrent insert, and on Postgres the transaction is already aborted —
+      // no read is possible, so the caller must retry (and then hit the pre-read).
       if (isUniqueViolation(error)) {
-        const existing = await this.tx.inboundReceipt.findUnique({
-          where: { idempotencyKey: input.idempotencyKey },
+        throw new DomainError("IDEMPOTENT_REQUEST_IN_FLIGHT", undefined, {
+          idempotencyKey: input.idempotencyKey,
         });
-        if (existing) return toPersistedReceipt(existing);
       }
       throw error;
     }

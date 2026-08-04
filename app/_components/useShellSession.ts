@@ -14,11 +14,14 @@ export function useShellSession() {
   const pathname = usePathname();
   const [session, setSession] = useState<ShellSession | null>(null);
   const [activeReceipt, setActiveReceipt] = useState<string | null>(null);
+  // "Not signed in" is a claim, not a placeholder — the chrome waits for the answer.
+  const [sessionLoading, setSessionLoading] = useState(true);
 
   useEffect(() => {
     void api<ShellSession>("/api/auth/session")
       .then(setSession)
-      .catch(() => setSession(null));
+      .catch(() => setSession(null))
+      .finally(() => setSessionLoading(false));
   }, []);
 
   // Reflects the "unfinished receipt" guard in the chrome, on every navigation.
@@ -28,5 +31,5 @@ export function useShellSession() {
       .catch(() => setActiveReceipt(null));
   }, [pathname]);
 
-  return { session, activeReceipt };
+  return { session, activeReceipt, sessionLoading };
 }

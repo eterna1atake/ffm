@@ -1,4 +1,5 @@
 import { DomainError } from "../../../domain/shared/errors/DomainError";
+import { WarehouseCalendar } from "../../../domain/shared/services/WarehouseCalendar";
 import { requireRole } from "../../../domain/shared/value-objects/Actor";
 import type { UseCaseContext } from "../../shared/UseCaseContext";
 import { toSessionView } from "../dto";
@@ -59,9 +60,5 @@ export async function updateReceivingDetails(ctx: UseCaseContext, input: UpdateR
 }
 
 function parseExpiry(value: string) {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    throw new DomainError("EXPIRY_INVALID", "Expiry date is not a valid date.", { value });
-  }
-  return parsed;
+  return new WarehouseCalendar().parseExpiryInput(value);
 }

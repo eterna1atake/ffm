@@ -28,9 +28,13 @@ export class PrismaIdempotencyStore implements IIdempotencyStore {
     const requestHash = hashPayload(input.payload);
     const expiresAt = new Date(Date.now() + this.ttlHours * 3_600_000);
 
-    try {
-      await this.tx.idempotencyRecord.create({
-        data: {
+    // `skipDuplicates` compiles to INSERT ... ON CONFLICT DO NOTHING, so a
+    // replayed key never raises. That matters on Postgres: a failed statement
+    // aborts the whole transaction (25P02), and the replay path below still has
+    // reads to do. count === 1 means this caller claimed the key.
+    const claimed = await this.tx.idempotencyRecord.createMany({
+      data: [
+        {
           scope: input.scope,
           key: input.key,
           requestHash,
@@ -38,11 +42,10 @@ export class PrismaIdempotencyStore implements IIdempotencyStore {
           actorId: input.actorId,
           expiresAt,
         },
-      });
-      return { outcome: "PROCEED" };
-    } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") throw error;
-    }
+      ],
+      skipDuplicates: true,
+    });
+    if (claimed.count === 1) return { outcome: "PROCEED" };
 
     const existing = await this.tx.idempotencyRecord.findUniqueOrThrow({
       where: { scope_key: { scope: input.scope, key: input.key } },

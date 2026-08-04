@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { showErrorAlert } from "../_lib/alerts";
 import { Button, Field, inputClass } from "./ui";
 
 type Props = {
@@ -23,7 +24,6 @@ export function QrScanner({ onScan, label = "Scan location QR", busy, hint }: Pr
   const videoRef = useRef<HTMLVideoElement>(null);
   const controlsRef = useRef<{ stop: () => void } | null>(null);
   const [cameraOn, setCameraOn] = useState(false);
-  const [cameraError, setCameraError] = useState<string | null>(null);
   const [manual, setManual] = useState("");
 
   useEffect(() => {
@@ -43,8 +43,8 @@ export function QrScanner({ onScan, label = "Scan location QR", busy, hint }: Pr
         });
         controlsRef.current = controls;
       } catch (error) {
-        setCameraError(error instanceof Error ? error.message : "Camera unavailable.");
         setCameraOn(false);
+        void showErrorAlert(error instanceof Error ? error : new Error("Camera unavailable. Enter the code below."));
       }
     })();
 
@@ -70,8 +70,6 @@ export function QrScanner({ onScan, label = "Scan location QR", busy, hint }: Pr
         </Button>
       )}
 
-      {cameraError && <p className="text-xs text-amber-600 dark:text-amber-400">{cameraError} Enter the code below.</p>}
-
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -91,7 +89,7 @@ export function QrScanner({ onScan, label = "Scan location QR", busy, hint }: Pr
             spellCheck={false}
           />
         </Field>
-        <Button type="submit" full disabled={busy || !manual.trim()}>
+        <Button type="submit" full loading={busy} disabled={!manual.trim()}>
           {busy ? "Working…" : "Submit code"}
         </Button>
       </form>

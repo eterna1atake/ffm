@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { QrScanner } from "../_components/QrScanner";
-import { Button, Card, Empty, ErrorBanner, Pill, Row, Rows, statusTone } from "../_components/ui";
+import { Button, Card, Empty, ErrorBanner, Pill, Row, Rows, Skeleton, SkeletonRows, statusTone } from "../_components/ui";
 import { api } from "../_lib/api";
 
 type Active = { active: boolean; session: { id: string; location: { containerCode: string; qrZoneCode: string } } | null };
@@ -27,6 +27,7 @@ export default function ReceivingPage() {
   const [receipts, setReceipts] = useState<Receipts | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   const refresh = () =>
     Promise.all([api<Active>("/api/inbound/receipts/active"), api<Receipts>("/api/inbound/receipts?limit=25")])
@@ -37,7 +38,7 @@ export default function ReceivingPage() {
       .catch(setError);
 
   useEffect(() => {
-    void refresh();
+    void refresh().finally(() => setLoading(false));
   }, []);
 
   async function startSession(qrValue: string) {
@@ -61,7 +62,14 @@ export default function ReceivingPage() {
       <h1 className="text-2xl font-bold">Receiving</h1>
       <ErrorBanner error={error} onDismiss={() => setError(null)} />
 
-      {active?.active && active.session ? (
+      {loading ? (
+        <Card title="Receiving">
+          <div className="space-y-3">
+            <Skeleton className="h-4 w-3/4" />
+            <Skeleton className="h-11 w-full" />
+          </div>
+        </Card>
+      ) : active?.active && active.session ? (
         <Card title="Session in progress">
           <p className="text-sm">
             You have an open receiving session at{" "}
@@ -83,28 +91,32 @@ export default function ReceivingPage() {
       )}
 
       <Card title="Recent receipts">
-        <Rows>
-          {receipts?.items.length ? (
-            receipts.items.map((receipt) => (
-              <Row key={receipt.id} onClick={() => router.push(`/receiving/${receipt.id}`)}>
-                <div>
-                  <p className="font-semibold">{receipt.location?.materialName ?? "—"}</p>
-                  <p className="font-mono text-xs text-muted">
-                    {receipt.receiptNumber} · {receipt.supplierLotNumber ?? "no lot"}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="tabular text-xs text-muted">
-                    {receipt.quantityUnits ?? 0} {receipt.unit}
-                  </span>
-                  <Pill tone={statusTone(receipt.status)}>{receipt.status}</Pill>
-                </div>
-              </Row>
-            ))
-          ) : (
-            <Empty>No receipts yet.</Empty>
-          )}
-        </Rows>
+        {loading ? (
+          <SkeletonRows rows={4} />
+        ) : (
+          <Rows>
+            {receipts?.items.length ? (
+              receipts.items.map((receipt) => (
+                <Row key={receipt.id} onClick={() => router.push(`/receiving/${receipt.id}`)}>
+                  <div>
+                    <p className="font-semibold">{receipt.location?.materialName ?? "—"}</p>
+                    <p className="font-mono text-xs text-muted">
+                      {receipt.receiptNumber} · {receipt.supplierLotNumber ?? "no lot"}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="tabular text-xs text-muted">
+                      {receipt.quantityUnits ?? 0} {receipt.unit}
+                    </span>
+                    <Pill tone={statusTone(receipt.status)}>{receipt.status}</Pill>
+                  </div>
+                </Row>
+              ))
+            ) : (
+              <Empty>No receipts yet.</Empty>
+            )}
+          </Rows>
+        )}
       </Card>
     </>
   );

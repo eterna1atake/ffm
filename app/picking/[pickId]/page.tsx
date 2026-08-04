@@ -10,6 +10,7 @@ import {
   ExpiryBadge,
   Field,
   Pill,
+  SkeletonDetail,
   Stat,
   inputClass,
   statusTone,
@@ -53,7 +54,9 @@ export default function PickExecutionPage() {
   const { pickId } = useParams<{ pickId: string }>();
   const [pick, setPick] = useState<Pick | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
+  // Which action is in flight, so only the button that started it spins.
+  const [pending, setPending] = useState<string | null>(null);
+  const busy = pending !== null;
   const [lotInput, setLotInput] = useState("");
   const [countInput, setCountInput] = useState("");
   const [shortReason, setShortReason] = useState("");
@@ -82,8 +85,8 @@ export default function PickExecutionPage() {
     };
   }, [load]);
 
-  async function run(action: () => Promise<unknown>) {
-    setBusy(true);
+  async function run(key: string, action: () => Promise<unknown>) {
+    setPending(key);
     setError(null);
     try {
       await action();
@@ -93,7 +96,7 @@ export default function PickExecutionPage() {
       // FEFO may have been replanned server-side; always re-read.
       await load().catch(() => undefined);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
@@ -102,6 +105,7 @@ export default function PickExecutionPage() {
       <>
         <h1 className="text-2xl font-bold">Pick order</h1>
         <ErrorBanner error={error} onDismiss={() => setError(null)} />
+        {!error && <SkeletonDetail />}
       </>
     );
   }
@@ -129,7 +133,12 @@ export default function PickExecutionPage() {
       </div>
 
       {pick.status === "PLANNED" && (
-        <Button full disabled={busy} onClick={() => run(() => api(`/api/picks/${pick.id}/reserve`, { method: "POST", body: {} }))}>
+        <Button
+          full
+          loading={pending === "reserve"}
+          disabled={busy}
+          onClick={() => run("reserve", () => api(`/api/picks/${pick.id}/reserve`, { method: "POST", body: {} }))}
+        >
           Reserve stock
         </Button>
       )}
@@ -137,14 +146,20 @@ export default function PickExecutionPage() {
         <Button
           variant="secondary"
           full
+          loading={pending === "recalculate"}
           disabled={busy}
-          onClick={() => run(() => api(`/api/picks/${pick.id}/recalculate`, { method: "POST", body: {} }))}
+          onClick={() => run("recalculate", () => api(`/api/picks/${pick.id}/recalculate`, { method: "POST", body: {} }))}
         >
           Recalculate FEFO plan
         </Button>
       )}
       {pick.status === "RESERVED" && (
-        <Button full disabled={busy} onClick={() => run(() => api(`/api/picks/${pick.id}/start`, { method: "POST", body: {} }))}>
+        <Button
+          full
+          loading={pending === "start"}
+          disabled={busy}
+          onClick={() => run("start", () => api(`/api/picks/${pick.id}/start`, { method: "POST", body: {} }))}
+        >
           Start picking
         </Button>
       )}
@@ -167,7 +182,7 @@ export default function PickExecutionPage() {
               busy={busy}
               hint={`Expected: ${current.containerCode} · ${current.qrZoneCode}`}
               onScan={(qrValue) =>
-                run(() =>
+                run("verify-location", () =>
                   api(`/api/picks/${pick.id}/allocations/${current.id}/verify-location`, {
                     method: "POST",
                     body: { qrValue },
@@ -180,7 +195,7 @@ export default function PickExecutionPage() {
               className="space-y-3"
               onSubmit={(event) => {
                 event.preventDefault();
-                void run(() =>
+                void run("verify-lot", () =>
                   api(`/api/picks/${pick.id}/allocations/${current.id}/verify-lot`, {
                     method: "POST",
                     body: { lotNumber: lotInput },
@@ -200,7 +215,7 @@ export default function PickExecutionPage() {
                   required
                 />
               </Field>
-              <Button type="submit" full disabled={busy || !lotInput.trim()}>
+              <Button type="submit" full loading={pending === "verify-lot"} disabled={busy || !lotInput.trim()}>
                 Verify lot
               </Button>
             </form>
@@ -210,7 +225,7 @@ export default function PickExecutionPage() {
               onSubmit={(event) => {
                 event.preventDefault();
                 const actual = Number(countInput);
-                void run(() =>
+                void run("confirm", () =>
                   api(`/api/picks/${pick.id}/allocations/${current.id}/confirm`, {
                     method: "POST",
                     body: {
@@ -246,7 +261,7 @@ export default function PickExecutionPage() {
                   />
                 </Field>
               )}
-              <Button type="submit" full disabled={busy}>
+              <Button type="submit" full loading={pending === "confirm"} disabled={busy}>
                 Confirm pick
               </Button>
             </form>
@@ -283,9 +298,12 @@ export default function PickExecutionPage() {
         <Button
           variant="danger"
           full
+          loading={pending === "cancel"}
           disabled={busy}
           onClick={() =>
-            run(() => api(`/api/picks/${pick.id}/cancel`, { method: "POST", body: { reason: "Cancelled by operator" } }))
+            run("cancel", () =>
+              api(`/api/picks/${pick.id}/cancel`, { method: "POST", body: { reason: "Cancelled by operator" } }),
+            )
           }
         >
           Cancel pick — releases reservations

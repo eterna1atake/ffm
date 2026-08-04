@@ -40,20 +40,20 @@ function toTemplate(row: TemplateRow): QualityTemplate {
     name: row.name,
     version: row.version,
     tests: row.testDefinitions.map(
-      (test): InspectionTestDefinition => ({
-        id: test.id,
-        code: test.code,
-        name: test.name,
-        resultType: test.resultType,
-        isRequired: test.isRequired,
-        unit: test.unit,
-        minimumValue: decimal(test.minimumValue),
-        maximumValue: decimal(test.maximumValue),
-        allowedValues: Array.isArray(test.allowedValuesJson) ? (test.allowedValuesJson as string[]) : [],
-        failureBlocksPass: test.failureBlocksPass,
-        displayOrder: test.displayOrder,
-      }),
-    ),
+        (test): InspectionTestDefinition => ({
+          id: test.id,
+          code: test.code,
+          name: test.name,
+          resultType: test.resultType,
+          isRequired: test.isRequired,
+          unit: test.unit,
+          minimumValue: decimal(test.minimumValue),
+          maximumValue: decimal(test.maximumValue),
+          allowedValues: Array.isArray(test.allowedValuesJson) ? (test.allowedValuesJson as string[]) : [],
+          failureBlocksPass: test.failureBlocksPass,
+          displayOrder: test.displayOrder,
+        }),
+      ),
   };
 }
 
@@ -214,9 +214,11 @@ export class PrismaQualityRepository implements IQualityRepository {
     },
   ) {
     const props = order.snapshot();
-    try {
-      await this.tx.qualityOrder.create({
-        data: {
+    // ON CONFLICT DO NOTHING: the caller keeps using this transaction afterwards,
+    // and on Postgres a raised unique violation would abort it (25P02).
+    await this.tx.qualityOrder.createMany({
+      data: [
+        {
           id: props.id,
           qcNumber: props.qcNumber,
           receiptId: input.receiptId ?? null,
@@ -233,12 +235,10 @@ export class PrismaQualityRepository implements IQualityRepository {
           idempotencyKey: input.idempotencyKey,
           version: props.version,
         },
-      });
-    } catch (error) {
+      ],
       // Concurrent receipt confirmation for the same lot — the existing order wins.
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return;
-      throw error;
-    }
+      skipDuplicates: true,
+    });
   }
 
   async findByIdempotencyKey(key: string) {
@@ -459,9 +459,9 @@ export class PrismaQualityRepository implements IQualityRepository {
 
   async createReturn(preparation: ReturnPreparation, input: { idempotencyKey: string }) {
     const props = preparation.snapshot();
-    try {
-      await this.tx.returnPreparation.create({
-        data: {
+    await this.tx.returnPreparation.createMany({
+      data: [
+        {
           id: props.id,
           returnNumber: props.returnNumber,
           qualityOrderId: props.qualityOrderId,
@@ -475,11 +475,10 @@ export class PrismaQualityRepository implements IQualityRepository {
           failureReason: props.failureReason,
           idempotencyKey: input.idempotencyKey,
         },
-      });
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return;
-      throw error;
-    }
+      ],
+      // A return already staged for this QC order wins; the caller reads it back.
+      skipDuplicates: true,
+    });
   }
 
   async findReturnById(id: string, options?: { lock?: boolean }) {

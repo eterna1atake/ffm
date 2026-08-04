@@ -1,3 +1,5 @@
+import { DomainError } from "../errors/DomainError";
+
 /**
  * Expiry decisions are made on *warehouse calendar days*, not on instants:
  * a lot expiring "today" is already unusable for production even at 08:00.
@@ -58,5 +60,27 @@ export class WarehouseCalendar {
     if (remaining === 0) return "EXPIRING_TODAY";
     if (remaining <= EXPIRING_SOON_DAYS) return "EXPIRING_SOON";
     return "NORMAL";
+  }
+
+  /** Parse YYYY-MM-DD (warehouse calendar date) or ISO instant from the client. */
+  parseExpiryInput(value: string) {
+    const trimmed = value.trim();
+    const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+    if (dateOnly) {
+      const year = Number(dateOnly[1]);
+      const month = Number(dateOnly[2]);
+      const day = Number(dateOnly[3]);
+      const parsed = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+      if (Number.isNaN(parsed.getTime()) || this.dateKey(parsed) !== trimmed) {
+        throw new DomainError("EXPIRY_INVALID", "Expiry date is not a valid date.", { value });
+      }
+      return parsed;
+    }
+
+    const parsed = new Date(trimmed);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new DomainError("EXPIRY_INVALID", "Expiry date is not a valid date.", { value });
+    }
+    return parsed;
   }
 }

@@ -4,6 +4,7 @@ import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { Sidebar } from "./Sidebar";
+import { Skeleton } from "./ui";
 import { useShellSession } from "./useShellSession";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -12,7 +13,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [openFor, setOpenFor] = useState<string | null>(null);
   const open = openFor === pathname;
   const setOpen = (value: boolean) => setOpenFor(value ? pathname : null);
-  const { session, activeReceipt } = useShellSession();
+  const { session, activeReceipt, sessionLoading } = useShellSession();
 
   return (
     <div className="min-h-full lg:pl-64">
@@ -30,7 +31,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           />
           <span className="text-xs font-semibold leading-none">Yakhmosi33</span>
         </span>
-        <span className="text-xs text-muted">{session?.actor?.role ?? "—"}</span>
+        {sessionLoading ? (
+          <Skeleton className="h-4 w-14" />
+        ) : (
+          <span className="text-xs text-muted">{session?.actor?.role ?? "—"}</span>
+        )}
       </header>
 
       {open && (
@@ -44,6 +49,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <Sidebar
         open={open}
         session={session}
+        sessionLoading={sessionLoading}
         activeReceipt={activeReceipt}
         onNavigate={() => setOpen(false)}
       />

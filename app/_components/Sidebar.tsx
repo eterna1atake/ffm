@@ -1,29 +1,41 @@
 "use client";
 
+import {
+  ArrowLeftRight,
+  ClipboardCheck,
+  LayoutDashboard,
+  PackagePlus,
+  ScanLine,
+  Trash2,
+  Warehouse,
+} from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import type { LucideIcon } from "lucide-react";
+import { Skeleton } from "./ui";
 import type { ShellSession } from "./useShellSession";
 
-/** Navigation mirrors the bounded contexts, in the order material flows through them. */
-const NAV = [
-  { href: "/", label: "Dashboard", marker: "D" },
-  { href: "/receiving", label: "Receiving", marker: "R" },
-  { href: "/quality-control", label: "Quality Control", marker: "Q" },
-  { href: "/containers", label: "Containers", marker: "C" },
-  { href: "/picking", label: "FEFO Picking", marker: "P" },
-  { href: "/stock-transfers", label: "Stock Transfer", marker: "T" },
+const NAV: { href: string; label: string; icon: LucideIcon }[] = [
+  { href: "/", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/receiving", label: "Receiving", icon: PackagePlus },
+  { href: "/quality-control", label: "Quality Control", icon: ClipboardCheck },
+  { href: "/containers", label: "Containers", icon: Warehouse },
+  { href: "/picking", label: "FEFO Picking", icon: ScanLine },
+  { href: "/stock-transfers", label: "Stock Transfer", icon: ArrowLeftRight },
+  { href: "/disposal", label: "Disposal", icon: Trash2 },
 ];
 
 type SidebarProps = {
   /** Mobile drawer visibility; desktop is always visible. */
   open: boolean;
   session: ShellSession | null;
+  sessionLoading: boolean;
   activeReceipt: string | null;
   onNavigate: () => void;
 };
 
-export function Sidebar({ open, session, activeReceipt, onNavigate }: SidebarProps) {
+export function Sidebar({ open, session, sessionLoading, activeReceipt, onNavigate }: SidebarProps) {
   const pathname = usePathname();
 
   return (
@@ -67,6 +79,7 @@ export function Sidebar({ open, session, activeReceipt, onNavigate }: SidebarPro
       <ul className="flex-1 space-y-0.5 overflow-y-auto px-3 pb-4">
         {NAV.map((item) => {
           const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+          const Icon = item.icon;
           return (
             <li key={item.href}>
               <Link
@@ -77,9 +90,11 @@ export function Sidebar({ open, session, activeReceipt, onNavigate }: SidebarPro
                   active ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface-muted hover:text-foreground"
                 }`}
               >
-                <span className="grid size-6 place-items-center rounded bg-surface-muted text-[10px] font-bold">
-                  {item.marker}
-                </span>
+                <Icon
+                  className={`size-[18px] shrink-0 ${active ? "text-accent" : "text-muted"}`}
+                  strokeWidth={2}
+                  aria-hidden
+                />
                 {item.label}
               </Link>
             </li>
@@ -88,8 +103,17 @@ export function Sidebar({ open, session, activeReceipt, onNavigate }: SidebarPro
       </ul>
 
       <div className="border-t border-line px-5 py-4 text-xs text-muted">
-        <p className="font-semibold text-foreground">{session?.actor?.displayName ?? "Not signed in"}</p>
-        <p>{session?.actor?.role ?? "—"}</p>
+        {sessionLoading ? (
+          <div className="space-y-1.5">
+            <Skeleton className="h-4 w-28" />
+            <Skeleton className="h-3 w-16" />
+          </div>
+        ) : (
+          <>
+            <p className="font-semibold text-foreground">{session?.actor?.displayName ?? "Not signed in"}</p>
+            <p>{session?.actor?.role ?? "—"}</p>
+          </>
+        )}
       </div>
     </aside>
   );

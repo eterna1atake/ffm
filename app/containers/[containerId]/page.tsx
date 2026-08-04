@@ -2,7 +2,17 @@
 
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Card, Empty, ErrorBanner, ExpiryBadge, Pill, Stat, statusTone } from "../../_components/ui";
+import {
+  Card,
+  Empty,
+  ErrorBanner,
+  ExpiryBadge,
+  Pill,
+  Skeleton,
+  SkeletonRows,
+  Stat,
+  statusTone,
+} from "../../_components/ui";
 import { api } from "../../_lib/api";
 
 type Lot = {
@@ -40,17 +50,26 @@ export default function ContainerDetailPage() {
   const [error, setError] = useState<unknown>(null);
   const [onlyEligible, setOnlyEligible] = useState(false);
 
+  const [loading, setLoading] = useState(true);
+
   useEffect(() => {
-    api<Detail>(`/api/containers/${containerId}/inventory`).then(setDetail).catch(setError);
+    api<Detail>(`/api/containers/${containerId}/inventory`)
+      .then(setDetail)
+      .catch(setError)
+      .finally(() => setLoading(false));
   }, [containerId]);
 
   return (
     <>
       <div>
         <h1 className="text-2xl font-bold">{detail?.container.materialName ?? containerId}</h1>
-        <p className="font-mono text-xs text-muted">
-          {detail?.container.code} · {detail?.container.materialSku}
-        </p>
+        {loading ? (
+          <Skeleton className="mt-1 h-3 w-40" />
+        ) : (
+          <p className="font-mono text-xs text-muted">
+            {detail?.container.code} · {detail?.container.materialSku}
+          </p>
+        )}
       </div>
       <ErrorBanner error={error} onDismiss={() => setError(null)} />
 
@@ -59,7 +78,11 @@ export default function ContainerDetailPage() {
         Show FEFO-eligible lots only
       </label>
 
-      {detail?.zones.length ? (
+      {loading ? (
+        <Card title="Zones">
+          <SkeletonRows rows={3} />
+        </Card>
+      ) : detail?.zones.length ? (
         detail.zones.map((zone) => {
           const lots = onlyEligible ? zone.lots.filter((lot) => lot.fefoEligible) : zone.lots;
           return (

@@ -171,6 +171,36 @@ Transfer:   DRAFT → SOURCE_VERIFIED → DESTINATION_VERIFIED → RESERVED → 
 
 Transition อยู่ใน entity method (`PickOrder`, `QualityOrder`, `StockTransfer`, `ReceivingSession`, `ProductionBatch`, `CountPlan`) — ห้าม scatter if/else ใน route
 
+### 4.2.1 Lot disposition — removal (disposal)
+
+```
+READY_PICK  ──(cron reconcile-expiry)──> EXPIRED      ──(removal)──> REMOVED
+PENDING_QC  ──(QC FAILED)─────────────> QC_REJECTED  ──(removal)──> REMOVED
+```
+
+`StockRemovalPolicy` (`src/domain/inventory/services/StockRemovalPolicy.ts`) = authority เดียวของ "ลบของออกได้ไหม"
+
+```
+removable เมื่อ:
+  lot.status = QC_REJECTED
+  OR lot.status = EXPIRED
+  OR (calendar.isExpired(effectiveExpiry, now) AND status ∈ {READY_PICK, PENDING_QC, RETEST_REQUIRED, QUARANTINE, BLOCKED})
+     // status EXPIRED เขียนโดย cron — ระหว่างรอ cron ของที่หมดอายุจริงต้องลบได้
+AND onHand > 0
+AND ทุก zone ของ lot ไม่มี reserved (pick reservation + transfer hold)
+AND status ∉ {RETURN_*, REMOVAL_*, DISPOSAL_*, RETURNED, REMOVED, DISPOSED, CONSUMED}
+AND status ≠ QC_IN_PROGRESS   // QC order ที่เปิดอยู่ต้องมีของให้ตรวจ
+```
+
+- ลบ **ทั้ง lot** (ทุก zone) ใน transaction เดียว — status เป็น fact ระดับ lot ลบครึ่งเดียวไม่ได้
+- `reason` **บังคับ** 3–500 ตัวอักษร — ลงใน `InventoryTransaction.reason`
+- ledger: `transactionType: "REMOVAL"` · `referenceType: "LOT_REMOVAL"` · 1 row ต่อ zone
+- terminal status = `REMOVED` (ไม่ใช้ `DISPOSED` เพื่อให้รายงานไม่แตกเป็น 2 สถานะ)
+- role: `QC_INSPECTOR` / `SUPERVISOR` (ADMIN ผ่านทุกอย่าง)
+- QR scan = optional confirmation (material + container + zone ต้องตรงกับที่ lot อยู่) ไม่ใช่ location lookup
+- ของที่ QC reject มี **2 ทางออก**: return to supplier (`ReturnPreparation`) หรือ removal — worklist โชว์ `openReturn` เตือน ไม่บล็อก
+- API: `GET/POST /api/inventory/removals` (history / ลบ) · `GET /api/inventory/removals/candidates` (worklist) · UI `app/disposal/`
+
 ### 4.3 Reservation
 
 ```
@@ -244,6 +274,7 @@ await ctx.uow.idempotency.complete({ scope, key, response, resourceId });
 | Picking | `lib/picking.ts` | `src/{domain,application}/picking/` |
 | Transfer | `lib/stock-transfer.ts` | `src/{domain,application}/transfer/` |
 | QR | `lib/qr.ts` | `src/domain/shared/value-objects/LocationQr.ts` |
+| Disposal/removal | — (ใหม่ ไม่มีใน rm-wms) | `src/domain/inventory/services/StockRemovalPolicy.ts` |
 | Tests | `lib/*.test.ts` | `tests/domain/` |
 
 ---
@@ -265,6 +296,11 @@ Playwright: `fullyParallel: false`, `workers: 1`, รันบน production bui
 ## 9. UI
 
 - Mobile-first (scan flow) · sidebar nav ตาม bounded context (`app/_components/AppShell.tsx`)
+- Charts: `recharts` ใน `app/_components/charts.tsx` เท่านั้น — สีมาจาก token `--chart-*` ใน `globals.css` (validate แล้วต่อ theme)
+  - 3 palette 3 หน้าที่ ห้ามผสม: `status-*` = สถานะของ (good/warning/critical) · `horizon-*` = ordinal ramp สีเดียว (bucket มีลำดับ) · `series-*` = categorical (คนละ series)
+  - dark mode ของ `horizon-*` **กลับด้าน** ตั้งใจ — urgency = contrast กับพื้น ไม่ใช่ "เข้มกว่า"
+  - กฎ: grid เส้นทึบ hairline (ห้าม dashed) · ห้าม 2 แกน y · legend เมื่อ ≥2 series · ช่องว่าง 2px ระหว่าง stacked fill (`stroke="var(--surface)"`) · ทุก chart มี data table ใต้กราฟ
+  - ตัวเลขบน chart ต้อง render ได้ทุกแถว — stacked bar ที่ segment ท้ายเป็น 0 จะไม่มี mark ให้ `LabelList` เกาะ (ใส่ยอดรวมใน axis tick แทน)
 - Shared primitives: `app/_components/ui.tsx` · scan: `QrScanner.tsx` (zxing + manual fallback) · fetch: `app/_lib/api.ts`
 - Active receiving session → block navigation
 
@@ -272,7 +308,7 @@ Playwright: `fullyParallel: false`, `workers: 1`, รันบน production bui
 
 ## 10. Status
 
-Core modules: inbound/receiving, quality control, inventory/FEFO picking, stock transfer, auth/RBAC, cron (release-reservations, reconcile-expiry), UI ทุกโมดูลที่เหลือ, E2E api + ui
+Core modules: inbound/receiving, quality control, inventory/FEFO picking, stock transfer, disposal/removal, auth/RBAC, cron (release-reservations, reconcile-expiry), UI ทุกโมดูลที่เหลือ, E2E api + ui
 
 **Out of scope (removed):** production batch, cycle count, expiry report
 

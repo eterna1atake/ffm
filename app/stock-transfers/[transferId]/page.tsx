@@ -3,7 +3,17 @@
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { QrScanner } from "../../_components/QrScanner";
-import { Button, Card, ErrorBanner, ExpiryBadge, Field, Pill, inputClass, statusTone } from "../../_components/ui";
+import {
+  Button,
+  Card,
+  ErrorBanner,
+  ExpiryBadge,
+  Field,
+  Pill,
+  SkeletonDetail,
+  inputClass,
+  statusTone,
+} from "../../_components/ui";
 import { api, newIdempotencyKey } from "../../_lib/api";
 
 type Endpoint = { zoneId: string; qrZoneCode: string; containerCode: string } | null;
@@ -50,7 +60,9 @@ export default function TransferDetailPage() {
   const [lots, setLots] = useState<Lot[]>([]);
   const [lotInput, setLotInput] = useState("");
   const [error, setError] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
+  // Which action is in flight, so only the button that started it spins.
+  const [pending, setPending] = useState<string | null>(null);
+  const busy = pending !== null;
 
   const load = useCallback(async () => {
     setTransfer(await api<Transfer>(`/api/stock-transfers/${transferId}`));
@@ -72,8 +84,8 @@ export default function TransferDetailPage() {
     };
   }, [load]);
 
-  async function run(action: () => Promise<unknown>) {
-    setBusy(true);
+  async function run(key: string, action: () => Promise<unknown>) {
+    setPending(key);
     setError(null);
     try {
       await action();
@@ -82,7 +94,7 @@ export default function TransferDetailPage() {
       setError(caught);
       await load().catch(() => undefined);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
@@ -91,6 +103,7 @@ export default function TransferDetailPage() {
       <>
         <h1 className="text-2xl font-bold">Transfer</h1>
         <ErrorBanner error={error} onDismiss={() => setError(null)} />
+        {!error && <SkeletonDetail />}
       </>
     );
   }
@@ -153,7 +166,7 @@ export default function TransferDetailPage() {
             busy={busy}
             hint={`Zone must hold ${transfer.materialSku}.`}
             onScan={(qrValue) =>
-              run(async () => {
+              run("scan-source", async () => {
                 const result = await api<{ lots: Lot[] }>(`/api/stock-transfers/${transfer.id}/scan-source`, {
                   method: "POST",
                   body: { qrValue },
@@ -171,9 +184,10 @@ export default function TransferDetailPage() {
             <Button
               variant="secondary"
               full
+              loading={pending === "reload-lots"}
               disabled={busy}
               onClick={() =>
-                run(async () => {
+                run("reload-lots", async () => {
                   const result = await api<{ lots: Lot[] }>(`/api/stock-transfers/${transfer.id}/scan-source`, {
                     method: "POST",
                     body: { qrValue: `WMS|V1|LOCATION|${transfer.materialSku}|${transfer.source!.containerCode}|${transfer.source!.qrZoneCode}` },
@@ -198,9 +212,10 @@ export default function TransferDetailPage() {
                   </div>
                 </div>
                 <Button
+                  loading={pending === `select-lot:${lot.stockLineId}`}
                   disabled={busy || !lot.sufficient}
                   onClick={() =>
-                    run(() =>
+                    run(`select-lot:${lot.stockLineId}`, () =>
                       api(`/api/stock-transfers/${transfer.id}/select-lot`, {
                         method: "POST",
                         body: { stockLineId: lot.stockLineId },
@@ -221,7 +236,7 @@ export default function TransferDetailPage() {
                 label="Scan the destination zone"
                 busy={busy}
                 onScan={(qrValue) =>
-                  run(() =>
+                  run("scan-destination", () =>
                     api(`/api/stock-transfers/${transfer.id}/scan-destination`, { method: "POST", body: { qrValue } }),
                   )
                 }
@@ -232,7 +247,12 @@ export default function TransferDetailPage() {
       )}
 
       {transfer.status === "DESTINATION_VERIFIED" && (
-        <Button full disabled={busy} onClick={() => run(() => api(`/api/stock-transfers/${transfer.id}/reserve`, { method: "POST", body: {} }))}>
+        <Button
+          full
+          loading={pending === "reserve"}
+          disabled={busy}
+          onClick={() => run("reserve", () => api(`/api/stock-transfers/${transfer.id}/reserve`, { method: "POST", body: {} }))}
+        >
           Reserve stock and capacity
         </Button>
       )}
@@ -243,7 +263,7 @@ export default function TransferDetailPage() {
             className="space-y-3"
             onSubmit={(event) => {
               event.preventDefault();
-              void run(() =>
+              void run("verify-lot", () =>
                 api(`/api/stock-transfers/${transfer.id}/verify-lot`, {
                   method: "POST",
                   body: { lotNumber: lotInput },
@@ -260,7 +280,7 @@ export default function TransferDetailPage() {
                 autoFocus
               />
             </Field>
-            <Button type="submit" full disabled={busy || !lotInput.trim()}>
+            <Button type="submit" full loading={pending === "verify-lot"} disabled={busy || !lotInput.trim()}>
               Verify lot
             </Button>
           </form>
@@ -270,9 +290,10 @@ export default function TransferDetailPage() {
       {transfer.status === "READY_TO_CONFIRM" && (
         <Button
           full
+          loading={pending === "confirm"}
           disabled={busy}
           onClick={() =>
-            run(() =>
+            run("confirm", () =>
               api(`/api/stock-transfers/${transfer.id}/confirm`, {
                 method: "POST",
                 body: {},
@@ -289,9 +310,10 @@ export default function TransferDetailPage() {
         <Button
           variant="danger"
           full
+          loading={pending === "cancel"}
           disabled={busy}
           onClick={() =>
-            run(() =>
+            run("cancel", () =>
               api(`/api/stock-transfers/${transfer.id}/cancel`, {
                 method: "POST",
                 body: { reason: "Cancelled by operator" },

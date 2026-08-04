@@ -1,0 +1,242 @@
+[
+  {
+    "containerCode": "CNT-01",
+    "materialName": "Cocoa Powder",
+    "materialSku": "COCOA-POWDER",
+    "zone": "A",
+    "payload": "WMS|V1|LOCATION|COCOA-POWDER|CNT-01|ZA",
+    "relativePath": "CNT-01/zone-a.png"
+  },
+  {
+    "containerCode": "CNT-01",
+    "materialName": "Cocoa Powder",
+    "materialSku": "COCOA-POWDER",
+    "zone": "B",
+    "payload": "WMS|V1|LOCATION|COCOA-POWDER|CNT-01|ZB",
+    "relativePath": "CNT-01/zone-b.png"
+  },
+  {
+    "containerCode": "CNT-01",
+    "materialName": "Cocoa Powder",
+    "materialSku": "COCOA-POWDER",
+    "zone": "C",
+    "payload": "WMS|V1|LOCATION|COCOA-POWDER|CNT-01|ZC",
+    "relativePath": "CNT-01/zone-c.png"
+  },
+  {
+    "containerCode": "CNT-01",
+    "materialName": "Cocoa Powder",
+    "materialSku": "COCOA-POWDER",
+    "zone": "D",
+    "payload": "WMS|V1|LOCATION|COCOA-POWDER|CNT-01|ZD",
+    "relativePath": "CNT-01/zone-d.png"
+  },
+  {
+    "containerCode": "CNT-01",
+    "materialName": "Cocoa Powder",
+    "materialSku": "COCOA-POWDER",
+    "zone": "E",
+    "payload": "WMS|V1|LOCATION|COCOA-POWDER|CNT-01|ZE",
+    "relativePath": "CNT-01/zone-e.png"
+  },
+  {
+    "containerCode": "CNT-01",
+    "materialName": "Cocoa Powder",
+    "materialSku": "COCOA-POWDER",
+    "zone": "F",
+    "payload": "WMS|V1|LOCATION|COCOA-POWDER|CNT-01|ZF",
+    "relativePath": "CNT-01/zone-f.png"
+  },
+  {
+    "containerCode": "CNT-02",
+    "materialName": "Whole Milk Powder",
+    "materialSku": "WHOLE-MILK-POWDER",
+    "zone": "A",
+    "payload": "WMS|V1|LOCATION|WHOLE-MILK-POWDER|CNT-02|ZA",
+    "relativePath": "CNT-02/zone-a.png"
+  },
+  {
+    "containerCode": "CNT-02",
+    "materialName": "Whole Milk Powder",
+    "materialSku": "WHOLE-MILK-POWDER",
+    "zone": "B",
+    "payload": "WMS|V1|LOCATION|WHOLE-MILK-POWDER|CNT-02|ZB",
+    "relativePath": "CNT-02/zone-b.png"
+  },
+  {
+    "containerCode": "CNT-02",
+    "materialName": "Whole Milk Powder",
+    "materialSku": "WHOLE-MILK-POWDER",
+    "zone": "C",
+    "payload": "WMS|V1|LOCATION|WHOLE-MILK-POWDER|CNT-02|ZC",
+    "relativePath": "CNT-02/zone-c.png"
+  },
+  {
+    "containerCode": "CNT-02",
+    "materialName": "Whole Milk Powder",
+    "materialSku": "WHOLE-MILK-POWDER",
+    "zone": "D",
+    "payload": "WMS|V1|LOCATION|WHOLE-MILK-POWDER|CNT-02|ZD",
+    "relativePath": "CNT-02/zone-d.png"
+  },
+  {
+    "containerCode": "CNT-02",
+    "materialName": "Whole Milk Powder",
+    "materialSku": "WHOLE-MILK-POWDER",
+    "zone": "E",
+    "payload": "WMS|V1|LOCATION|WHOLE-MILK-POWDER|CNT-02|ZE",
+    "relativePath": "CNT-02/zone-e.png"
+  },
+  {
+    "containerCode": "CNT-02",
+    "materialName": "Whole Milk Powder",
+    "materialSku": "WHOLE-MILK-POWDER",
+    "zone": "F",
+    "payload": "WMS|V1|LOCATION|WHOLE-MILK-POWDER|CNT-02|ZF",
+    "relativePath": "CNT-02/zone-f.png"
+  },
+  {
+    "containerCode": "CNT-03",
+    "materialName": "Vegetable Fat",
+    "materialSku": "VEGETABLE-FAT",
+    "zone": "A",
+    "payload": "WMS|V1|LOCATION|VEGETABLE-FAT|CNT-03|ZA",
+    "relativePath": "CNT-03/zone-a.png"
+  },
+  {
+    "containerCode": "CNT-03",
+    "materialName": "Vegetable Fat",
+    "materialSku": "VEGETABLE-FAT",
+    "zone": "B",
+    "payload": "WMS|V1|LOCATION|VEGETABLE-FAT|CNT-03|ZB",
+    "relativePath": "CNT-03/zone-b.png"
+  },
+  {
+    "containerCode": "CNT-03",
+    "materialName": "Vegetable Fat",
+    "materialSku": "VEGETABLE-FAT",
+    "zone": "C",
+    "payload": "WMS|V1|LOCATION|VEGETABLE-FAT|CNT-03|ZC",
+    "relativePath": "CNT-03/zone-c.png"
+  },
+  {
+    "containerCode": "CNT-03",
+    "materialName": "Vegetable Fat",
+    "materialSku": "VEGETABLE-FAT",
+    "zone": "D",
+    "payload": "WMS|V1|LOCATION|VEGETABLE-FAT|CNT-03|ZD",
+    "relativePath": "CNT-03/zone-d.png"
+  },
+  {
+    "containerCode": "CNT-03",
+    "materialName": "Vegetable Fat",
+    "materialSku": "VEGETABLE-FAT",
+    "zone": "E",
+    "payload": "WMS|V1|LOCATION|VEGETABLE-FAT|CNT-03|ZE",
+    "relativePath": "CNT-03/zone-e.png"
+  },
+  {
+    "containerCode": "CNT-03",
+    "materialName": "Vegetable Fat",
+    "materialSku": "VEGETABLE-FAT",
+    "zone": "F",
+    "payload": "WMS|V1|LOCATION|VEGETABLE-FAT|CNT-03|ZF",
+    "relativePath": "CNT-03/zone-f.png"
+  },
+  {
+    "containerCode": "CNT-04",
+    "materialName": "Refined Sugar",
+    "materialSku": "REFINED-SUGAR",
+    "zone": "A",
+    "payload": "WMS|V1|LOCATION|REFINED-SUGAR|CNT-04|ZA",
+    "relativePath": "CNT-04/zone-a.png"
+  },
+  {
+    "containerCode": "CNT-04",
+    "materialName": "Refined Sugar",
+    "materialSku": "REFINED-SUGAR",
+    "zone": "B",
+    "payload": "WMS|V1|LOCATION|REFINED-SUGAR|CNT-04|ZB",
+    "relativePath": "CNT-04/zone-b.png"
+  },
+  {
+    "containerCode": "CNT-04",
+    "materialName": "Refined Sugar",
+    "materialSku": "REFINED-SUGAR",
+    "zone": "C",
+    "payload": "WMS|V1|LOCATION|REFINED-SUGAR|CNT-04|ZC",
+    "relativePath": "CNT-04/zone-c.png"
+  },
+  {
+    "containerCode": "CNT-04",
+    "materialName": "Refined Sugar",
+    "materialSku": "REFINED-SUGAR",
+    "zone": "D",
+    "payload": "WMS|V1|LOCATION|REFINED-SUGAR|CNT-04|ZD",
+    "relativePath": "CNT-04/zone-d.png"
+  },
+  {
+    "containerCode": "CNT-04",
+    "materialName": "Refined Sugar",
+    "materialSku": "REFINED-SUGAR",
+    "zone": "E",
+    "payload": "WMS|V1|LOCATION|REFINED-SUGAR|CNT-04|ZE",
+    "relativePath": "CNT-04/zone-e.png"
+  },
+  {
+    "containerCode": "CNT-04",
+    "materialName": "Refined Sugar",
+    "materialSku": "REFINED-SUGAR",
+    "zone": "F",
+    "payload": "WMS|V1|LOCATION|REFINED-SUGAR|CNT-04|ZF",
+    "relativePath": "CNT-04/zone-f.png"
+  },
+  {
+    "containerCode": "CNT-05",
+    "materialName": "Ice Cream Stabilizer",
+    "materialSku": "ICE-CREAM-STABILIZER",
+    "zone": "A",
+    "payload": "WMS|V1|LOCATION|ICE-CREAM-STABILIZER|CNT-05|ZA",
+    "relativePath": "CNT-05/zone-a.png"
+  },
+  {
+    "containerCode": "CNT-05",
+    "materialName": "Ice Cream Stabilizer",
+    "materialSku": "ICE-CREAM-STABILIZER",
+    "zone": "B",
+    "payload": "WMS|V1|LOCATION|ICE-CREAM-STABILIZER|CNT-05|ZB",
+    "relativePath": "CNT-05/zone-b.png"
+  },
+  {
+    "containerCode": "CNT-05",
+    "materialName": "Ice Cream Stabilizer",
+    "materialSku": "ICE-CREAM-STABILIZER",
+    "zone": "C",
+    "payload": "WMS|V1|LOCATION|ICE-CREAM-STABILIZER|CNT-05|ZC",
+    "relativePath": "CNT-05/zone-c.png"
+  },
+  {
+    "containerCode": "CNT-05",
+    "materialName": "Ice Cream Stabilizer",
+    "materialSku": "ICE-CREAM-STABILIZER",
+    "zone": "D",
+    "payload": "WMS|V1|LOCATION|ICE-CREAM-STABILIZER|CNT-05|ZD",
+    "relativePath": "CNT-05/zone-d.png"
+  },
+  {
+    "containerCode": "CNT-05",
+    "materialName": "Ice Cream Stabilizer",
+    "materialSku": "ICE-CREAM-STABILIZER",
+    "zone": "E",
+    "payload": "WMS|V1|LOCATION|ICE-CREAM-STABILIZER|CNT-05|ZE",
+    "relativePath": "CNT-05/zone-e.png"
+  },
+  {
+    "containerCode": "CNT-05",
+    "materialName": "Ice Cream Stabilizer",
+    "materialSku": "ICE-CREAM-STABILIZER",
+    "zone": "F",
+    "payload": "WMS|V1|LOCATION|ICE-CREAM-STABILIZER|CNT-05|ZF",
+    "relativePath": "CNT-05/zone-f.png"
+  }
+]

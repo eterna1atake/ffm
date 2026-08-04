@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
-import type { IInventoryLedger, LedgerEntry } from "../../../application/inventory/ports/IInventoryLedger";
+import type {
+  IInventoryLedger,
+  LedgerEntry,
+  LedgerHistoryEntry,
+} from "../../../application/inventory/ports/IInventoryLedger";
 
 type Tx = Prisma.TransactionClient;
 
@@ -14,21 +18,19 @@ function transactionNumberFor(idempotencyKey: string) {
   return `INV-${digest}`;
 }
 
-function conflictsOn(error: Prisma.PrismaClientKnownRequestError, column: string) {
-  const target = error.meta?.target;
-  if (typeof target === "string") return target.includes(column);
-  if (Array.isArray(target)) return target.includes(column);
-  return false;
-}
-
 export class PrismaInventoryLedger implements IInventoryLedger {
   constructor(private readonly tx: Tx) {}
 
   async append(entry: LedgerEntry) {
-    try {
-      return await this.tx.inventoryTransaction.create({
-        data: {
-          transactionNumber: transactionNumberFor(entry.idempotencyKey),
+    const transactionNumber = transactionNumberFor(entry.idempotencyKey);
+
+    // ON CONFLICT DO NOTHING rather than catch-the-violation: on Postgres a
+    // failed INSERT aborts the transaction, and a replayed entry still needs to
+    // be read back below.
+    const inserted = await this.tx.inventoryTransaction.createMany({
+      data: [
+        {
+          transactionNumber,
           transactionType: entry.transactionType,
           materialId: entry.materialId,
           lotId: entry.lotId,
@@ -44,22 +46,84 @@ export class PrismaInventoryLedger implements IInventoryLedger {
           performedBy: entry.performedBy,
           idempotencyKey: entry.idempotencyKey,
         },
-        select: { transactionNumber: true },
-      });
-    } catch (error) {
-      // Only a duplicate *idempotency key* is a replay. Any other unique violation
-      // is a real defect and must not be swallowed.
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === "P2002" &&
-        conflictsOn(error, "idempotencyKey")
-      ) {
-        return this.tx.inventoryTransaction.findUniqueOrThrow({
-          where: { idempotencyKey: entry.idempotencyKey },
-          select: { transactionNumber: true },
-        });
-      }
-      throw error;
-    }
+      ],
+      skipDuplicates: true,
+    });
+    if (inserted.count === 1) return { transactionNumber };
+
+    // Nothing inserted: only a duplicate *idempotency key* counts as a replay.
+    // A conflict on any other unique column is a real defect, so the absence of a
+    // row for this key is surfaced rather than swallowed.
+    const existing = await this.tx.inventoryTransaction.findUnique({
+      where: { idempotencyKey: entry.idempotencyKey },
+      select: { transactionNumber: true },
+    });
+    if (existing) return existing;
+
+    throw new Error(
+      `Ledger insert was skipped without a row for idempotency key ${entry.idempotencyKey} — ` +
+        `another unique column (transactionNumber ${transactionNumber}) already holds this value.`,
+    );
+  }
+
+  async listSince(query: { from: Date; types?: Parameters<IInventoryLedger["listSince"]>[0]["types"] }) {
+    const rows = await this.tx.inventoryTransaction.findMany({
+      where: {
+        performedAt: { gte: query.from },
+        ...(query.types?.length ? { transactionType: { in: query.types } } : {}),
+      },
+      orderBy: { performedAt: "asc" },
+      select: { transactionType: true, quantityUnits: true, performedAt: true },
+    });
+    return rows;
+  }
+
+  async listRemovals(query: { limit?: number; search?: string } = {}): Promise<LedgerHistoryEntry[]> {
+    const search = query.search?.trim();
+    const rows = await this.tx.inventoryTransaction.findMany({
+      where: {
+        transactionType: "REMOVAL",
+        ...(search
+          ? {
+              OR: [
+                { transactionNumber: { contains: search } },
+                { lot: { lotNumber: { contains: search } } },
+                { material: { sku: { contains: search } } },
+                { material: { name: { contains: search } } },
+                { reason: { contains: search } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: { performedAt: "desc" },
+      take: query.limit ?? 50,
+      include: {
+        material: { select: { sku: true, name: true, displayUnit: true } },
+        lot: { select: { lotNumber: true } },
+        container: { select: { code: true } },
+        // Removal always writes the origin zone into sourceZoneId.
+        sourceZone: { select: { qrZoneCode: true } },
+      },
+    });
+
+    return rows.map((row) => ({
+      transactionNumber: row.transactionNumber,
+      transactionType: row.transactionType,
+      materialSku: row.material.sku,
+      materialName: row.material.name,
+      displayUnit: row.material.displayUnit,
+      lotId: row.lotId,
+      lotNumber: row.lot.lotNumber,
+      containerCode: row.container.code,
+      qrZoneCode: row.sourceZone?.qrZoneCode ?? null,
+      quantityUnits: row.quantityUnits,
+      quantityBefore: row.quantityBefore,
+      quantityAfter: row.quantityAfter,
+      reason: row.reason,
+      referenceType: row.referenceType,
+      referenceId: row.referenceId,
+      performedBy: row.performedBy,
+      performedAt: row.performedAt,
+    }));
   }
 }

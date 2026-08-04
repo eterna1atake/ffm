@@ -40,6 +40,12 @@ export const ERROR_CATALOG = {
   ZONE_FULL: { status: 409, message: "Zone full. This zone has no remaining capacity." },
   ZONE_NOT_AVAILABLE: { status: 409, message: "Zone not available. Please scan another zone." },
   QC_NOT_PASSED: { status: 409, message: "This lot has not passed QC and cannot be picked." },
+  LOT_NOT_REMOVABLE: { status: 409, message: "Only expired or QC-rejected lots can be removed from inventory." },
+  REMOVAL_REASON_REQUIRED: { status: 400, message: "Enter the reason for removing this stock." },
+  REMOVAL_BLOCKED_BY_RESERVATION: {
+    status: 409,
+    message: "These units are reserved for a pick or transfer. Cancel that first, then remove the stock.",
+  },
   OVER_PICK: { status: 409, message: "The confirmed quantity is greater than the allocated quantity." },
   SHORT_PICK_REASON_REQUIRED: { status: 400, message: "Enter a reason when the picked quantity is short." },
   VERIFICATION_REQUIRED: { status: 409, message: "Verify the zone and lot before confirming." },

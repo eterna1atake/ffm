@@ -1,6 +1,8 @@
 "use client";
 
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import { useEffect, useRef } from "react";
+import { showErrorAlert } from "../_lib/alerts";
 import { errorOf } from "../_lib/api";
 
 export function Card({
@@ -27,11 +29,44 @@ export function Card({
   );
 }
 
+/**
+ * Indeterminate progress mark for work already under way — a request in flight,
+ * a route still resolving. Use a skeleton instead when the shape of the pending
+ * content is known: it says what is coming, a spinner only says "wait".
+ *
+ * `currentColor` keeps it legible on every button variant.
+ */
+export function Spinner({ className = "size-4" }: { className?: string }) {
+  return (
+    <svg className={`animate-spin ${className}`} viewBox="0 0 24 24" fill="none" aria-hidden focusable="false">
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="3" className="opacity-25" />
+      <path
+        d="M21 12a9 9 0 0 0-9-9"
+        stroke="currentColor"
+        strokeWidth="3"
+        strokeLinecap="round"
+        className="opacity-90"
+      />
+    </svg>
+  );
+}
+
+/** Centred spinner with a label, for a whole panel or route that has nothing to show yet. */
+export function Loading({ label = "Loading…" }: { label?: string }) {
+  return (
+    <div role="status" className="flex items-center justify-center gap-3 py-10 text-sm text-muted">
+      <Spinner className="size-5" />
+      {label}
+    </div>
+  );
+}
+
 export function Button({
   children,
   onClick,
   variant = "primary",
   disabled,
+  loading = false,
   type = "button",
   full,
 }: {
@@ -39,6 +74,8 @@ export function Button({
   onClick?: () => void;
   variant?: "primary" | "secondary" | "danger" | "ghost";
   disabled?: boolean;
+  /** This button's own action is running: shows a spinner and blocks re-submits. */
+  loading?: boolean;
   type?: "button" | "submit";
   full?: boolean;
 }) {
@@ -52,10 +89,12 @@ export function Button({
     <button
       type={type}
       onClick={onClick}
-      disabled={disabled}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
       // min-h-11: comfortable target for a gloved finger on a warehouse tablet.
       className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${styles[variant]} ${full ? "w-full" : ""}`}
     >
+      {loading && <Spinner />}
       {children}
     </button>
   );
@@ -134,26 +173,78 @@ export function ExpiryBadge({ state, days }: { state: string; days?: number }) {
   return <Pill tone={tone}>{label}</Pill>;
 }
 
+/** Shows a SweetAlert2 modal when `error` is set; clears via `onDismiss` after OK. */
 export function ErrorBanner({ error, onDismiss }: { error: unknown; onDismiss?: () => void }) {
-  if (!error) return null;
-  const info = errorOf(error);
-  return (
-    <div className="flex items-start justify-between gap-3 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm">
-      <div>
-        <p className="font-semibold text-red-600 dark:text-red-400">{info.message}</p>
-        <p className="mt-0.5 font-mono text-xs text-muted">{info.code}</p>
-      </div>
-      {onDismiss && (
-        <button onClick={onDismiss} className="text-xs font-semibold text-muted hover:text-foreground">
-          Dismiss
-        </button>
-      )}
-    </div>
-  );
+  const onDismissRef = useRef(onDismiss);
+  const signature = error ? `${errorOf(error).code}|${errorOf(error).message}` : null;
+
+  useEffect(() => {
+    onDismissRef.current = onDismiss;
+  }, [onDismiss]);
+
+  useEffect(() => {
+    if (!error || !signature) return;
+    void showErrorAlert(error).then(() => onDismissRef.current?.());
+  }, [error, signature]);
+
+  return null;
 }
 
 export function Empty({ children }: { children: ReactNode }) {
   return <p className="py-8 text-center text-sm text-muted">{children}</p>;
+}
+
+/** Grey placeholder block. Sized by the caller so it matches the content it stands in for. */
+export function Skeleton({ className = "", style }: { className?: string; style?: CSSProperties }) {
+  return (
+    <span
+      aria-hidden
+      style={style}
+      className={`block animate-pulse rounded bg-surface-muted motion-reduce:animate-none ${className}`}
+    />
+  );
+}
+
+/**
+ * Stands in for a list while it loads. Used instead of `Rows`, never inside it —
+ * an empty `Rows` would otherwise read as "nothing here", which is a different fact.
+ */
+export function SkeletonRows({ rows = 3 }: { rows?: number }) {
+  return (
+    <div role="status" aria-label="Loading" className="divide-y divide-line">
+      {Array.from({ length: rows }).map((_, index) => (
+        <div key={index} className="flex items-center justify-between gap-3 py-3">
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <Skeleton className="h-4 w-2/5" />
+            <Skeleton className="h-3 w-3/5" />
+          </div>
+          <Skeleton className="h-6 w-20 shrink-0" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Whole-screen placeholder for a detail page whose entity has not arrived yet. */
+export function SkeletonDetail({ stats = 4, rows = 4 }: { stats?: number; rows?: number }) {
+  return (
+    <>
+      <Skeleton className="h-8 w-2/3 max-w-sm" />
+      {stats > 0 && (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {Array.from({ length: stats }).map((_, index) => (
+            <div key={index} className="space-y-2 rounded-lg bg-surface-muted px-3 py-2">
+              <Skeleton className="h-3 w-16 bg-line" />
+              <Skeleton className="h-6 w-12 bg-line" />
+            </div>
+          ))}
+        </div>
+      )}
+      <Card>
+        <SkeletonRows rows={rows} />
+      </Card>
+    </>
+  );
 }
 
 export function Rows({ children }: { children: ReactNode }) {

@@ -61,6 +61,17 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
 
 export function errorOf(error: unknown): ApiError {
   if (error instanceof ApiRequestError) return error.error;
+  if (error && typeof error === "object" && "code" in error && "message" in error) {
+    const candidate = error as ApiError;
+    if (typeof candidate.code === "string" && typeof candidate.message === "string") {
+      return {
+        code: candidate.code,
+        message: candidate.message,
+        details: candidate.details,
+        status: candidate.status ?? 500,
+      };
+    }
+  }
   return {
     code: "INTERNAL_ERROR",
     message: error instanceof Error ? error.message : "Unexpected error.",

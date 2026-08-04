@@ -2,7 +2,18 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Card, Empty, ErrorBanner, ExpiryBadge, Pill, Row, Rows, inputClass, statusTone } from "../_components/ui";
+import {
+  Card,
+  Empty,
+  ErrorBanner,
+  ExpiryBadge,
+  Pill,
+  Row,
+  Rows,
+  SkeletonRows,
+  inputClass,
+  statusTone,
+} from "../_components/ui";
 import { api } from "../_lib/api";
 
 const VIEWS = ["ALL", "PENDING", "PASSED", "REJECTED", "EXPIRED"] as const;
@@ -30,14 +41,21 @@ export default function QualityControlPage() {
   const [search, setSearch] = useState("");
   const [items, setItems] = useState<Item[]>([]);
   const [error, setError] = useState<unknown>(null);
+  const [settledQuery, setSettledQuery] = useState<string | null>(null);
+
+  const params = new URLSearchParams({ view });
+  if (search.trim()) params.set("search", search.trim());
+  const query = params.toString();
+  // Derived rather than a flag: changing view or search makes the shown list
+  // stale in the same render, so the skeleton appears without an extra setState.
+  const loading = settledQuery !== query;
 
   useEffect(() => {
-    const query = new URLSearchParams({ view });
-    if (search.trim()) query.set("search", search.trim());
     api<{ items: Item[] }>(`/api/quality-control/orders?${query}`)
       .then((result) => setItems(result.items))
-      .catch(setError);
-  }, [view, search]);
+      .catch(setError)
+      .finally(() => setSettledQuery(query));
+  }, [query]);
 
   return (
     <>
@@ -65,31 +83,35 @@ export default function QualityControlPage() {
         onChange={(event) => setSearch(event.target.value)}
       />
 
-      <Card title={`${items.length} order(s)`}>
-        <Rows>
-          {items.length ? (
-            items.map((item) => (
-              <Row key={item.id} onClick={() => router.push(`/quality-control/${item.id}`)}>
-                <div className="min-w-0">
-                  <p className="truncate font-semibold">{item.materialName}</p>
-                  <p className="font-mono text-xs text-muted">
-                    {item.qcNumber} · {item.lotNumber}
-                    {item.containerCode ? ` · ${item.containerCode}/Z${item.zoneNumber}` : ""}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className="tabular text-xs text-muted">
-                    {item.onHandUnits} {item.displayUnit}
-                  </span>
-                  <ExpiryBadge state={item.expiryState} days={item.daysUntilExpiry} />
-                  <Pill tone={statusTone(item.status)}>{item.status.replaceAll("_", " ")}</Pill>
-                </div>
-              </Row>
-            ))
-          ) : (
-            <Empty>Nothing in this view.</Empty>
-          )}
-        </Rows>
+      <Card title={loading ? "Loading…" : `${items.length} order(s)`}>
+        {loading ? (
+          <SkeletonRows rows={5} />
+        ) : (
+          <Rows>
+            {items.length ? (
+              items.map((item) => (
+                <Row key={item.id} onClick={() => router.push(`/quality-control/${item.id}`)}>
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold">{item.materialName}</p>
+                    <p className="font-mono text-xs text-muted">
+                      {item.qcNumber} · {item.lotNumber}
+                      {item.containerCode ? ` · ${item.containerCode}/Z${item.zoneNumber}` : ""}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="tabular text-xs text-muted">
+                      {item.onHandUnits} {item.displayUnit}
+                    </span>
+                    <ExpiryBadge state={item.expiryState} days={item.daysUntilExpiry} />
+                    <Pill tone={statusTone(item.status)}>{item.status.replaceAll("_", " ")}</Pill>
+                  </div>
+                </Row>
+              ))
+            ) : (
+              <Empty>Nothing in this view.</Empty>
+            )}
+          </Rows>
+        )}
       </Card>
     </>
   );

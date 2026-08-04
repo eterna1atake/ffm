@@ -46,7 +46,7 @@ export const DEFAULT_INSPECTION_TESTS: DefaultInspectionTest[] = [
   {
     code: "REMAINING_SHELF_LIFE",
     name: "Remaining Shelf Life",
-    description: "Record remaining shelf life in days.",
+    description: "Verify remaining shelf life against the expiry date recorded at receiving.",
     resultType: "NUMERIC",
     isRequired: true,
     unit: "days",

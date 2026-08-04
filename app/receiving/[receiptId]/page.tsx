@@ -2,7 +2,17 @@
 
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { Button, Card, ErrorBanner, Field, Pill, Stat, inputClass, statusTone } from "../../_components/ui";
+import {
+  Button,
+  Card,
+  ErrorBanner,
+  Field,
+  Pill,
+  SkeletonDetail,
+  Stat,
+  inputClass,
+  statusTone,
+} from "../../_components/ui";
 import { api, newIdempotencyKey } from "../../_lib/api";
 
 type Location = {
@@ -55,7 +65,9 @@ export default function ReceivingSessionPage() {
   const router = useRouter();
   const [data, setData] = useState<Session | Receipt | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
+  // Which action is in flight, so only the button that started it spins.
+  const [pending, setPending] = useState<string | null>(null);
+  const busy = pending !== null;
   const [form, setForm] = useState({ supplierName: "", supplierLotNumber: "", expiryAt: "", quantityUnits: "", note: "" });
 
   const load = useCallback(async () => {
@@ -88,8 +100,8 @@ export default function ReceivingSessionPage() {
     };
   }, [load]);
 
-  async function run(action: () => Promise<unknown>) {
-    setBusy(true);
+  async function run(key: string, action: () => Promise<unknown>) {
+    setPending(key);
     setError(null);
     try {
       await action();
@@ -99,7 +111,7 @@ export default function ReceivingSessionPage() {
       // The server may still have advanced the session; re-read so the screen is truthful.
       await load().catch(() => undefined);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
@@ -108,6 +120,7 @@ export default function ReceivingSessionPage() {
       <>
         <h1 className="text-2xl font-bold">Receiving</h1>
         <ErrorBanner error={error} onDismiss={() => setError(null)} />
+        {!error && <SkeletonDetail />}
       </>
     );
   }
@@ -185,9 +198,10 @@ export default function ReceivingSessionPage() {
           <div className="mt-4 space-y-2">
             <Button
               full
+              loading={pending === "confirm"}
               disabled={busy}
               onClick={() =>
-                run(() =>
+                run("confirm", () =>
                   api(`/api/inbound/receipts/${session.id}/confirm`, {
                     method: "POST",
                     body: {},
@@ -201,9 +215,10 @@ export default function ReceivingSessionPage() {
             <Button
               variant="secondary"
               full
+              loading={pending === "back"}
               disabled={busy}
               onClick={() =>
-                run(() =>
+                run("back", () =>
                   api(`/api/inbound/receipts/${session.id}/step`, {
                     method: "POST",
                     body: { step: "ENTER_DETAILS" },
@@ -221,13 +236,13 @@ export default function ReceivingSessionPage() {
             className="space-y-3"
             onSubmit={(event) => {
               event.preventDefault();
-              void run(async () => {
+              void run("review", async () => {
                 await api(`/api/inbound/receipts/${session.id}`, {
                   method: "PATCH",
                   body: {
                     supplierName: form.supplierName,
                     supplierLotNumber: form.supplierLotNumber,
-                    expiryAt: form.expiryAt ? new Date(`${form.expiryAt}T00:00:00.000Z`).toISOString() : null,
+                    expiryAt: form.expiryAt || null,
                     quantityUnits: form.quantityUnits ? Number(form.quantityUnits) : null,
                     note: form.note,
                   },
@@ -282,7 +297,7 @@ export default function ReceivingSessionPage() {
                 maxLength={500}
               />
             </Field>
-            <Button type="submit" full disabled={busy}>
+            <Button type="submit" full loading={pending === "review"} disabled={busy}>
               {busy ? "Checking…" : "Continue to review"}
             </Button>
           </form>
@@ -292,9 +307,10 @@ export default function ReceivingSessionPage() {
       <Button
         variant="danger"
         full
+        loading={pending === "cancel"}
         disabled={busy}
         onClick={() =>
-          run(() =>
+          run("cancel", () =>
             api(`/api/inbound/receipts/${session.id}/cancel`, {
               method: "POST",
               body: { reason: "Cancelled by operator" },
