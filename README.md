@@ -25,7 +25,7 @@ Purchase Order → Receiving → Quality Control → Released Inventory
 ## 1. Clone และติดตั้ง
 
 ```bash
-git clone <repository-url> ffm
+git clone https://github.com/eterna1atake/ffm ffm
 cd ffm
 npm install
 ```
